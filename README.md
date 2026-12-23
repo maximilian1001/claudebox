@@ -10,7 +10,8 @@ Run several [Claude Code](https://code.claude.com/docs) sessions in one containe
 - Chats are resumed after a container restart
 - Works on phones and as a two-column view on desktop screens
 - Optional Docker for the sessions, through a separate Docker-in-Docker container
-- Tools included: git, gh, the Docker CLI with Buildx and Compose, Python with uv, Node.js, Go, build tools, ripgrep, jq, sqlite and more
+- Tools included: git, gh, the Docker CLI with Buildx and Compose, Python with uv and ruff, Node.js, Go, build tools, ripgrep, jq, yq, shellcheck, ImageMagick, PDF tools, clients for SQLite, PostgreSQL, MariaDB and Redis, and more
+- A headless Chromium with Playwright, for example `playwright screenshot --full-page https://example.com page.png`
 
 claudebox is an independent project, not affiliated with or endorsed by Anthropic. Claude Code is not part of the image. It is downloaded from Anthropic on first start.
 

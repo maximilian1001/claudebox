@@ -381,4 +381,13 @@ refresh().then(route, e => { if (e.message) toast(e.message); });
 setInterval(() => { if (!document.hidden && $('login').hidden) tick(); }, 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && link.down === 'try') reconnect(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('login').hidden) tick(); });
+// A click next to a dialog closes it, unless something was typed. It has to start there too: selecting text may end outside.
+document.querySelectorAll('dialog').forEach(d => {
+  let started = false, typed = false;
+  const outside = e => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  d.addEventListener('pointerdown', e => { started = outside(e); });
+  d.addEventListener('input', e => { typed ||= e.target.matches('input:not([type=checkbox]), textarea'); });
+  d.addEventListener('close', () => { typed = false; });
+  d.addEventListener('click', e => { if (started && outside(e) && !typed) d.close(''); });
+});
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(''); });
