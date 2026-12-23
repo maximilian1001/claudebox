@@ -1,0 +1,32 @@
+# Sign-in through Traefik with a forward-auth middleware named "sso" (Authelia, Authentik, ...).
+# Traefik adds X-Proxy-Secret, so other containers on the same network cannot bypass the sign-in.
+services:
+  claudebox:
+    image: ghcr.io/OWNER/claudebox:latest
+    environment:
+      CLAUDEBOX_AUTH: proxy
+      CLAUDEBOX_PROXY_SECRET_FILE: /run/secrets/claudebox_proxy_secret
+    secrets:
+      - source: claudebox_proxy_secret
+        uid: '1000'
+        mode: 0400
+    volumes:
+      - /srv/claudebox/home:/home/dev
+    networks: [web]
+    deploy:
+      update_config:
+        order: stop-first   # never two instances on the same home
+      labels:
+        traefik.enable: 'true'
+        traefik.http.routers.claudebox.rule: Host(`claudebox.example.com`)
+        traefik.http.routers.claudebox.entrypoints: websecure
+        traefik.http.routers.claudebox.middlewares: sso,claudebox-secret
+        traefik.http.middlewares.claudebox-secret.headers.customrequestheaders.X-Proxy-Secret: 'same value as the secret'
+        traefik.http.services.claudebox.loadbalancer.server.port: '8080'
+
+secrets:
+  claudebox_proxy_secret:
+    external: true
+networks:
+  web:
+    external: true

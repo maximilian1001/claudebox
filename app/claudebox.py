@@ -1,0 +1,554 @@
+#!/usr/bin/env python3
+"""claudebox: start, list and reopen parallel Claude Code sessions from a browser.
+
+Every chat is one tmux session, so closing the browser never ends it. Standard library only.
+All settings come from CLAUDEBOX_* environment variables, see README.md.
+"""
+import glob
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+log = logging.getLogger("claudebox")
+
+MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions")
+KEYS = {"Escape", "Tab", "BTab", "Up", "Down", "Left", "Right", "Enter", "C-c", "C-d", "PageUp", "PageDown", "BSpace"}
+ID_RE = re.compile(r"[0-9a-f]{8}")
+PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
+SHORT_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+URL_REPO_RE = re.compile(r"(https://|ssh://)[^\s]+|[A-Za-z0-9_.-]+@[A-Za-z0-9.-]+:[^\s]+")
+MAX_BODY = 256 * 1024
+COOKIE = "claudebox"
+CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+          ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json"}
+
+
+class UserError(Exception):
+    def __init__(self, code, status=400, detail=""):
+        super().__init__(code)
+        self.code, self.status, self.detail = code, status, detail
+
+
+def flag(value):
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+class Config:
+    def __init__(self, env=os.environ):
+        home = env.get("HOME") or os.path.expanduser("~")
+        self.home = home
+        self.host = env.get("CLAUDEBOX_APP_HOST", "127.0.0.1")
+        self.port = int(env.get("CLAUDEBOX_APP_PORT", "8081"))
+        self.title = env.get("CLAUDEBOX_TITLE", "claudebox")
+        self.projects = env.get("CLAUDEBOX_PROJECTS_DIR") or os.path.join(home, "projects")
+        self.state = env.get("CLAUDEBOX_STATE_DIR") or os.path.join(home, ".claudebox")
+        self.static = env.get("CLAUDEBOX_STATIC_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+        self.claude = env.get("CLAUDEBOX_CLAUDE_BIN", "claude")
+        self.claude_config = env.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+        self.tmux_conf = env.get("CLAUDEBOX_TMUX_CONF", "/etc/claudebox/tmux.conf")
+        self.tmux_socket = env.get("CLAUDEBOX_TMUX_SOCKET", "claudebox")
+        self.hook = env.get("CLAUDEBOX_SESSION_HOOK", "claudebox-session-hook")
+        self.mode = env.get("CLAUDEBOX_DEFAULT_MODE", "auto")
+        self.remote = flag(env.get("CLAUDEBOX_DEFAULT_REMOTE_CONTROL", "1"))
+        self.capacity = int(env.get("CLAUDEBOX_REMOTE_CAPACITY", "8"))
+        if self.mode not in MODES:
+            raise SystemExit("CLAUDEBOX_DEFAULT_MODE must be one of: " + ", ".join(MODES))
+        self.auth = env.get("CLAUDEBOX_AUTH", "password")
+        self.secret = ""
+        if self.auth in ("password", "proxy"):
+            name = "CLAUDEBOX_PASSWORD" if self.auth == "password" else "CLAUDEBOX_PROXY_SECRET"
+            path = env.get(name + "_FILE")
+            if path:
+                with open(path, encoding="utf-8") as f:
+                    self.secret = f.read().strip()
+            else:
+                self.secret = env.get(name, "").strip()
+            if len(self.secret) < 12:
+                raise SystemExit("%s (or %s_FILE) must be set and at least 12 characters long" % (name, name))
+        elif self.auth != "none":
+            raise SystemExit("CLAUDEBOX_AUTH must be password, proxy or none")
+
+
+class Auth:
+    """password: signed cookie. proxy: shared secret header set by a reverse proxy that does the real sign-in."""
+    TTL = 30 * 86400
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.lock = threading.Lock()
+        path = os.path.join(cfg.state, "cookie.key")
+        if not os.path.exists(path):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(secrets.token_hex(32))
+        with open(path) as f:
+            self.key = hmac.new(f.read().strip().encode(), cfg.secret.encode(), hashlib.sha256).digest()
+
+    def _sign(self, exp):
+        return hmac.new(self.key, str(exp).encode(), hashlib.sha256).hexdigest()
+
+    def cookie(self):
+        exp = int(time.time()) + self.TTL
+        return "%d.%s" % (exp, self._sign(exp))
+
+    def login(self, password):
+        with self.lock:  # one attempt at a time, failures cost a second: slows down guessing
+            ok = hmac.compare_digest(password.encode(), self.cfg.secret.encode())
+            if not ok:
+                time.sleep(1)
+            return ok
+
+    def ok(self, headers):
+        if self.cfg.auth == "none":
+            return True
+        if self.cfg.auth == "proxy":
+            return hmac.compare_digest(headers.get("X-Proxy-Secret", "").encode(), self.cfg.secret.encode())
+        for part in headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE:
+                exp, _, sig = value.partition(".")
+                if exp.isdigit() and int(exp) > time.time() and hmac.compare_digest(sig.encode(), self._sign(exp).encode()):
+                    return True
+        return False
+
+
+class Deck:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.lock = threading.RLock()
+        self.sessions = os.path.join(cfg.state, "sessions")
+        for d in (cfg.projects, cfg.state, self.sessions):
+            os.makedirs(d, exist_ok=True)
+        os.chmod(cfg.state, 0o700)
+        self.file = os.path.join(cfg.state, "chats.json")
+        self.chats = {}
+        if os.path.exists(self.file):
+            with open(self.file, encoding="utf-8") as f:
+                self.chats = {c["id"]: c for c in json.load(f)}
+
+    # --- helpers
+    def save(self):
+        tmp = self.file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(list(self.chats.values()), f, indent=1, ensure_ascii=False)
+        os.replace(tmp, self.file)
+
+    def tmux(self, *args, stdin=None, check=True):
+        cmd = ["tmux", "-L", self.cfg.tmux_socket, "-f", self.cfg.tmux_conf, *args]
+        r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=20)
+        if check and r.returncode:
+            raise UserError("tmux_failed", 500, r.stderr.strip()[-300:])
+        return r.stdout
+
+    def git(self, cwd, *args, timeout=60):
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=timeout, env=env)
+
+    def project_dir(self, name):
+        if not isinstance(name, str) or not PROJECT_RE.fullmatch(name):
+            raise UserError("bad_project")
+        path = os.path.join(self.cfg.projects, name)
+        if not os.path.isdir(path):
+            raise UserError("no_project", 404)
+        return path
+
+    def chat(self, cid):
+        if not ID_RE.fullmatch(cid) or cid not in self.chats:
+            raise UserError("no_chat", 404)
+        return self.chats[cid]
+
+    def panes(self):
+        out = self.tmux("list-panes", "-a", "-F", "#{session_name}\t#{pane_dead}\t#{window_activity}\t#{pane_title}", check=False)
+        res = {}
+        for line in out.splitlines():
+            name, dead, activity, title = (line.split("\t", 3) + ["", "", ""])[:4]
+            res[name] = {"dead": dead == "1", "activity": int(activity or 0), "title": title}
+        return res
+
+    def is_live(self, cid):
+        pane = self.panes().get("c-" + cid)
+        return bool(pane and not pane["dead"])
+
+    # --- state
+    def state(self):
+        panes = self.panes()
+        host = os.uname().nodename if hasattr(os, "uname") else ""
+        with self.lock:
+            chats = []
+            for c in self.chats.values():
+                p = panes.get("c-" + c["id"])
+                status = "stopped" if not p else "failed" if p["dead"] else "running"
+                title = p["title"] if p and p["title"] != host else ""
+                chats.append({**{k: c[k] for k in ("id", "kind", "name", "project", "mode", "remote", "branch", "created")},
+                              "status": status, "title": title, "activity": p["activity"] if p else c.get("stopped", 0)})
+        chats.sort(key=lambda c: (c["status"] == "stopped", -c["created"]))
+        projects = []
+        for name in sorted(os.listdir(self.cfg.projects), key=str.lower):
+            path = os.path.join(self.cfg.projects, name)
+            if PROJECT_RE.fullmatch(name) and os.path.isdir(path):
+                projects.append({"name": name, "git": os.path.exists(os.path.join(path, ".git"))})
+        return {"title": self.cfg.title, "chats": chats, "projects": projects, "modes": MODES,
+                "defaults": {"mode": self.cfg.mode, "remote": self.cfg.remote},
+                "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
+
+    # --- chats
+    def command(self, c):
+        if c["kind"] == "shell":
+            return ["bash", "-l"]
+        if c["kind"] == "server":
+            spawn = "worktree" if os.path.exists(os.path.join(c["cwd"], ".git")) else "same-dir"
+            return [self.cfg.claude, "remote-control", "--name", c["name"], "--spawn", spawn, "--capacity", str(self.cfg.capacity),
+                    "--permission-mode", c["mode"], "--no-create-session-in-dir"]
+        # /clear and /resume switch the session id inside a chat; the hook records the current one
+        sid = c["session"]
+        try:
+            with open(os.path.join(self.sessions, c["id"])) as f:
+                sid = str(uuid.UUID(f.read().strip()))
+        except (OSError, ValueError):
+            pass
+        known = glob.glob(os.path.join(glob.escape(self.cfg.claude_config), "projects", "*", sid + ".jsonl"))
+        hook = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": self.cfg.hook}]}]}}
+        cmd = [self.cfg.claude, "--resume" if known else "--session-id", sid, "--permission-mode", c["mode"],
+               "--settings", json.dumps(hook)]
+        if c["remote"]:
+            cmd += ["--remote-control", c["name"]]
+        return cmd
+
+    def launch(self, c):
+        self.tmux("kill-session", "-t", "=c-" + c["id"], check=False)
+        if not os.path.isdir(c["cwd"]):
+            raise UserError("dir_missing", 409, c["cwd"])
+        # tmux runs a multi-argument command directly, without a shell
+        self.tmux("new-session", "-d", "-s", "c-" + c["id"], "-x", "100", "-y", "32", "-c", c["cwd"],
+                  "-e", "CLAUDEBOX_CHAT_ID=" + c["id"], "-e", "CLAUDEBOX_SESSIONS_DIR=" + self.sessions, "--", *self.command(c))
+        c["wanted"] = True
+
+    def create(self, body):
+        kind = body.get("kind", "chat")
+        if kind not in ("chat", "shell", "server"):
+            raise UserError("bad_request")
+        mode = body.get("mode") or self.cfg.mode
+        if mode not in MODES:
+            raise UserError("bad_mode")
+        project = body.get("project") or ""
+        cwd = self.project_dir(project) if project else self.cfg.projects
+        if kind == "server" and not project:
+            raise UserError("bad_project")
+        with self.lock:
+            if kind == "server":
+                for c in self.chats.values():
+                    if c["kind"] == "server" and c["project"] == project:
+                        if not self.is_live(c["id"]):
+                            self.launch(c)
+                            self.save()
+                        return {"id": c["id"]}
+            cid = secrets.token_hex(4)
+            name = clean_name(body.get("name")) or (project or "shell") + ("" if kind == "server" else " " + time.strftime("%d.%m. %H:%M"))
+            branch = ""
+            if kind == "chat" and body.get("worktree"):
+                cwd, branch = self.add_worktree(cwd, name, cid)
+            c = {"id": cid, "kind": kind, "name": name, "project": project, "cwd": cwd, "branch": branch, "mode": mode,
+                 "remote": kind == "server" or (kind == "chat" and bool(body.get("remote"))),
+                 "session": str(uuid.uuid4()), "created": int(time.time()), "wanted": True}
+            self.launch(c)
+            self.chats[cid] = c
+            self.save()
+            return {"id": cid}
+
+    def add_worktree(self, repo, name, cid):
+        if not os.path.exists(os.path.join(repo, ".git")):
+            raise UserError("not_git")
+        slug = (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or "chat").strip("-") + "-" + cid[:4]
+        path, branch = os.path.join(repo, ".claude", "worktrees", slug), "claudebox/" + slug
+        r = self.git(repo, "worktree", "add", "-b", branch, path)
+        if r.returncode:
+            raise UserError("worktree_failed", 409, r.stderr.strip()[-300:])
+        exclude = self.git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip()
+        line = "/.claude/worktrees/"
+        try:
+            old = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
+            if line not in old.splitlines():
+                os.makedirs(os.path.dirname(exclude), exist_ok=True)
+                with open(exclude, "a", encoding="utf-8") as f:
+                    f.write(("" if not old or old.endswith("\n") else "\n") + line + "\n")
+        except OSError as e:
+            log.warning("info/exclude: %s", e)
+        return path, branch
+
+    def stop(self, cid):
+        with self.lock:
+            c = self.chat(cid)
+            self.tmux("kill-session", "-t", "=c-" + cid, check=False)
+            c["wanted"], c["stopped"] = False, int(time.time())
+            self.save()
+            return {}
+
+    def restart(self, cid):
+        with self.lock:
+            self.launch(self.chat(cid))
+            self.save()
+            return {}
+
+    def remote(self, cid, on):
+        with self.lock:
+            c = self.chat(cid)
+            if c["kind"] != "chat":
+                raise UserError("bad_request")
+            c["remote"] = on
+            if self.is_live(cid):
+                if on:  # keeps the running conversation untouched
+                    self.type_text(cid, "/remote-control " + c["name"], True)
+                else:
+                    self.launch(c)
+            self.save()
+            return {}
+
+    def rename(self, cid, name):
+        with self.lock:
+            name = clean_name(name)
+            if not name:
+                raise UserError("bad_name")
+            self.chat(cid)["name"] = name
+            self.save()
+            return {}
+
+    def delete(self, cid):
+        """Forget a chat. Its worktree goes only if clean; branch and transcript always stay."""
+        with self.lock:
+            c = self.chat(cid)
+            self.tmux("kill-session", "-t", "=c-" + cid, check=False)
+            kept = ""
+            if c["branch"] and os.path.isdir(c["cwd"]):
+                repo = os.path.join(self.cfg.projects, c["project"])
+                if self.git(repo, "worktree", "remove", c["cwd"]).returncode:
+                    kept = c["cwd"]
+            del self.chats[cid]
+            self.save()
+            try:
+                os.remove(os.path.join(self.sessions, cid))
+            except OSError:
+                pass
+            return {"kept": kept}
+
+    def key(self, cid, key):
+        self.chat(cid)
+        if key not in KEYS:
+            raise UserError("bad_key")
+        self.tmux("send-keys", "-t", "=c-%s:" % cid, key)
+        return {}
+
+    def type_text(self, cid, text, enter):
+        self.chat(cid)
+        if not isinstance(text, str) or len(text) > 100000:
+            raise UserError("bad_request")
+        # drop control characters: they would act as key presses
+        text = "".join(ch for ch in text.replace("\r\n", "\n") if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127 and not 128 <= ord(ch) < 160))
+        target = "=c-%s:" % cid
+        if text:
+            buf = "t-" + secrets.token_hex(4)
+            self.tmux("load-buffer", "-b", buf, "-", stdin=text)
+            self.tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", target)
+        if enter:
+            time.sleep(0.3)  # otherwise the Enter is taken as part of the paste
+            self.tmux("send-keys", "-t", target, "Enter")
+        return {}
+
+    def add_project(self, body):
+        repo, name = str(body.get("repo") or "").strip(), str(body.get("name") or "").strip()
+        if repo:
+            if SHORT_REPO_RE.fullmatch(repo):
+                repo = "https://github.com/%s.git" % repo
+            if repo.startswith("-") or not URL_REPO_RE.fullmatch(repo):
+                raise UserError("bad_repo")
+            name = name or re.sub(r"\.git$", "", re.split(r"[/:]", repo.rstrip("/"))[-1])
+        if not PROJECT_RE.fullmatch(name):
+            raise UserError("bad_project")
+        path = os.path.join(self.cfg.projects, name)
+        if os.path.exists(path):
+            raise UserError("project_exists", 409)
+        if repo:
+            r = self.git(self.cfg.projects, "clone", "--", repo, path, timeout=600)
+        else:
+            r = self.git(self.cfg.projects, "init", "-b", "main", path)
+        if r.returncode:
+            raise UserError("git_failed", 409, r.stderr.strip()[-300:])
+        return {"name": name}
+
+    def restore(self):
+        """After a container restart: reopen everything that was running."""
+        panes = self.panes()
+        for c in list(self.chats.values()):
+            if c.get("wanted") and "c-" + c["id"] not in panes:
+                try:
+                    self.launch(c)
+                    log.info("restored %s", c["id"])
+                except (UserError, OSError, subprocess.SubprocessError) as e:
+                    log.warning("could not restore %s: %s", c["id"], getattr(e, "detail", "") or e)
+
+    def watch(self):
+        """A session that ended by itself (user typed /exit) must not come back after a restart."""
+        while True:
+            time.sleep(10)
+            try:
+                with self.lock:
+                    panes, dirty = self.panes(), False
+                    for c in self.chats.values():
+                        if c.get("wanted") and "c-" + c["id"] not in panes:
+                            c["wanted"], c["stopped"], dirty = False, int(time.time()), True
+                    if dirty:
+                        self.save()
+            except Exception:
+                log.exception("watch")
+
+
+def clean_name(value):
+    text = "".join(ch for ch in str(value or "") if ch.isprintable()).strip()
+    return text.lstrip("-").strip()[:60]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version, sys_version = "claudebox", ""
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    cfg = auth = deck = None
+
+    def log_message(self, fmt, *args):
+        log.debug(fmt, *args)
+
+    def send(self, status, body=b"", ctype="application/json", headers=()):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'self'")
+        for k, v in dict({"Cache-Control": "no-cache"}, **dict(headers)).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/healthz":
+            return self.send(200, b"ok", "text/plain")
+        if path == "/auth/check":
+            return self.send(204 if self.auth.ok(self.headers) else 401)
+        if self.cfg.auth == "proxy" and not self.auth.ok(self.headers):
+            return self.send(403, {"error": "forbidden"})
+        if path == "/api/state":
+            if not self.auth.ok(self.headers):
+                return self.send(401, {"error": "login"})
+            return self.send(200, self.deck.state())
+        # static files hold no private data, so the login page can use them
+        name = "index.html" if path == "/" else path.lstrip("/")
+        ext = os.path.splitext(name)[1]
+        full = os.path.join(self.cfg.static, name)
+        if "/" in name or "\\" in name or ext not in CTYPES or not os.path.isfile(full):
+            return self.send(404, {"error": "not_found"})
+        with open(full, "rb") as f:
+            self.send(200, f.read(), CTYPES[ext])
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if not 0 <= length <= MAX_BODY:
+            self.close_connection = True
+            return self.send(413, {"error": "bad_request"})
+        raw = self.rfile.read(length)
+        path = urllib.parse.urlsplit(self.path).path
+        # cross-site requests: the custom header needs a CORS preflight that is never granted, Origin is checked on top
+        origin = self.headers.get("Origin")
+        if self.headers.get("X-Claudebox") != "1" or (origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host")):
+            return self.send(403, {"error": "forbidden"})
+        try:
+            body = json.loads(raw or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.send(400, {"error": "bad_request"})
+        if path == "/api/login" and self.cfg.auth == "password":
+            if not self.auth.login(str(body.get("password") or "")):
+                return self.send(401, {"error": "bad_password"})
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+            return self.send(200, {}, headers={"Set-Cookie": "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict%s" % (
+                COOKIE, self.auth.cookie(), Auth.TTL, secure)})
+        if not self.auth.ok(self.headers):
+            return self.send(403 if self.cfg.auth == "proxy" else 401, {"error": "login"})
+        if path == "/api/logout":
+            return self.send(200, {}, headers={"Set-Cookie": COOKIE + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+        try:
+            self.send(200, self.route(path, body))
+        except UserError as e:
+            self.send(e.status, {"error": e.code, "detail": e.detail})
+        except subprocess.TimeoutExpired:
+            self.send(504, {"error": "timeout"})
+        except Exception:
+            log.exception("POST %s", path)
+            self.send(500, {"error": "internal"})
+
+    def route(self, path, body):
+        d = self.deck
+        if path == "/api/chats":
+            return d.create(body)
+        if path == "/api/projects":
+            return d.add_project(body)
+        m = re.fullmatch(r"/api/chats/([0-9a-f]{8})/([a-z]+)", path)
+        if m:
+            cid, action = m.groups()
+            if action == "stop":
+                return d.stop(cid)
+            if action == "restart":
+                return d.restart(cid)
+            if action == "delete":
+                return d.delete(cid)
+            if action == "remote":
+                return d.remote(cid, bool(body.get("on")))
+            if action == "rename":
+                return d.rename(cid, body.get("name"))
+            if action == "key":
+                return d.key(cid, body.get("key"))
+            if action == "text":
+                return d.type_text(cid, body.get("text"), bool(body.get("enter")))
+        raise UserError("not_found", 404)
+
+
+def make_server(cfg):
+    deck = Deck(cfg)
+    handler = type("BoundHandler", (Handler,), {"cfg": cfg, "deck": deck, "auth": Auth(cfg)})
+    server = ThreadingHTTPServer((cfg.host, cfg.port), handler)
+    server.daemon_threads = True
+    return server, deck
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
+    server, deck = make_server(Config())
+    for name in ("CLAUDEBOX_PASSWORD", "CLAUDEBOX_PROXY_SECRET"):  # sessions inherit this environment
+        os.environ.pop(name, None)
+    deck.restore()
+    threading.Thread(target=deck.watch, daemon=True).start()
+    log.info("listening on %s:%d, auth=%s", deck.cfg.host, deck.cfg.port, deck.cfg.auth)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

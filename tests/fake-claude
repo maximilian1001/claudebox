@@ -1,0 +1,17 @@
+#!/bin/bash
+# Stands in for Claude Code: records its arguments and echoes what is typed.
+printf '%s\n' "$*" >> "$FAKE_LOG"
+prev=
+for a in "$@"; do
+  if [ "$prev" = --session-id ]; then
+    mkdir -p "$HOME/.claude/projects/x"; : > "$HOME/.claude/projects/x/$a.jsonl"
+    printf '{"session_id":"%s"}' "$a" | "$CLAUDEBOX_SESSION_HOOK"
+  fi
+  prev=$a
+done
+echo READY
+while IFS= read -r line; do
+  [ "$line" = /exit ] && exit 0
+  [ "$line" = /crash ] && exit 3
+  echo "GOT:$line"
+done

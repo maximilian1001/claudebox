@@ -1,0 +1,211 @@
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "app"))
+import claudebox  # noqa: E402
+
+SECRET = "correct-horse-battery"
+
+
+class Base(unittest.TestCase):
+    auth = {"CLAUDEBOX_AUTH": "proxy", "CLAUDEBOX_PROXY_SECRET": SECRET}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        home = self.tmp.name
+        hook = os.path.join(HERE, "..", "image", "session-hook.py")
+        self.log = os.path.join(home, "fake.log")
+        os.environ.update(HOME=home, FAKE_LOG=self.log, CLAUDEBOX_SESSION_HOOK=hook, GIT_CONFIG_GLOBAL="/dev/null")
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        self.env = dict(os.environ, CLAUDEBOX_APP_PORT="0", CLAUDEBOX_CLAUDE_BIN=os.path.join(HERE, "fake-claude"),
+                        CLAUDEBOX_TMUX_CONF=os.path.join(HERE, "..", "image", "tmux.conf"),
+                        CLAUDEBOX_TMUX_SOCKET="test-" + uuid.uuid4().hex[:8], **self.auth)
+        self.start()
+
+    def start(self):
+        self.server, self.deck = claudebox.make_server(claudebox.Config(self.env))
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.deck.tmux("kill-server", check=False)
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, **headers):
+        h = {"X-Proxy-Secret": SECRET, "X-Claudebox": "1"}
+        h.update({k.replace("_", "-"): v for k, v in headers.items()})
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        c.request(method, path, json.dumps(body) if body is not None else None, {k: v for k, v in h.items() if v})
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        self.headers = r.headers
+        return r.status, json.loads(data) if data[:1] in (b"{", b"[") else data
+
+    def post(self, path, body=None):
+        status, data = self.req("POST", path, body or {})
+        self.assertEqual(status, 200, data)
+        return data
+
+    def wait(self, fn):
+        for _ in range(100):
+            if fn():
+                return
+            time.sleep(0.05)
+        self.fail("timed out")
+
+    def screen(self, cid):
+        return self.deck.tmux("capture-pane", "-p", "-t", "=c-%s:" % cid)
+
+    def calls(self):
+        return open(self.log).read().splitlines() if os.path.exists(self.log) else []
+
+    def chat(self, **kw):
+        n = len(self.calls())
+        cid = self.post("/api/chats", kw)["id"]
+        if kw.get("kind") != "shell":
+            self.wait(lambda: len(self.calls()) > n and "READY" in self.screen(cid))
+        return cid
+
+    def status(self, cid):
+        return next(c for c in self.req("GET", "/api/state")[1]["chats"] if c["id"] == cid)["status"]
+
+    def git_project(self):
+        name = self.post("/api/projects", {"name": "demo"})["name"]
+        path = os.path.join(self.tmp.name, "projects", name)
+        subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        return path
+
+
+class Chats(Base):
+    def test_parallel_input_and_stop(self):
+        a, b = self.chat(name="one", remote=True), self.chat(name="two; $(touch x)")
+        self.assertIn("--remote-control one", self.calls()[0])
+        self.assertIn("--permission-mode auto", self.calls()[0])
+        self.assertNotIn("--remote-control", self.calls()[1])
+        self.post("/api/chats/%s/text" % a, {"text": "hi `id` $HOME \x1b", "enter": True})
+        self.wait(lambda: "GOT:hi `id` $HOME" in self.screen(a))
+        self.assertNotIn("GOT", self.screen(b))
+        self.post("/api/chats/%s/stop" % a)
+        self.assertEqual((self.status(a), self.status(b)), ("stopped", "running"))
+
+    def test_restore_resumes_only_running(self):
+        a, b = self.chat(name="a"), self.chat(name="b")
+        self.post("/api/chats/%s/stop" % b)
+        # /clear moved the chat to another session
+        new = str(uuid.uuid4())
+        open(os.path.join(self.tmp.name, ".claude/projects/x", new + ".jsonl"), "w").close()
+        open(os.path.join(self.tmp.name, ".claudebox/sessions", a), "w").write(new)
+        self.deck.tmux("kill-server")
+        self.server.shutdown()
+        self.server.server_close()
+        self.start()
+        self.deck.restore()
+        self.wait(lambda: len(self.calls()) == 3)
+        self.assertIn("--resume " + new, self.calls()[2])
+        self.assertEqual((self.status(a), self.status(b)), ("running", "stopped"))
+
+    def test_exit_and_crash(self):
+        a, b = self.chat(name="a"), self.chat(name="b")
+        self.post("/api/chats/%s/text" % a, {"text": "/exit", "enter": True})
+        self.post("/api/chats/%s/text" % b, {"text": "/crash", "enter": True})
+        self.wait(lambda: (self.status(a), self.status(b)) == ("stopped", "failed"))
+
+    def test_remote_toggle(self):
+        a = self.chat(name="a")
+        self.post("/api/chats/%s/remote" % a, {"on": True})
+        self.wait(lambda: "GOT:/remote-control a" in self.screen(a))
+        self.post("/api/chats/%s/remote" % a, {"on": False})
+        self.wait(lambda: len(self.calls()) == 2)
+        self.assertIn("--resume", self.calls()[1])
+        self.assertNotIn("--remote-control", self.calls()[1])
+
+    def test_worktree(self):
+        path = self.git_project()
+        a, b = (self.chat(project="demo", name="Fix Ü bug", worktree=True) for _ in range(2))
+        dirs = [self.deck.chats[i]["cwd"] for i in (a, b)]
+        self.assertNotEqual(*dirs)
+        self.assertEqual(subprocess.check_output(["git", "-C", path, "status", "--porcelain"]), b"")
+        open(os.path.join(dirs[1], "new"), "w").close()
+        self.assertEqual(self.post("/api/chats/%s/delete" % a)["kept"], "")
+        self.assertEqual(self.post("/api/chats/%s/delete" % b)["kept"], dirs[1])
+        self.assertEqual([os.path.isdir(d) for d in dirs], [False, True])
+
+    def test_server_once_per_project(self):
+        self.git_project()
+        a = self.chat(kind="server", project="demo", name="demo")
+        self.assertEqual(self.post("/api/chats", {"kind": "server", "project": "demo"})["id"], a)
+        self.assertRegex(self.calls()[0], r"^remote-control --name demo --spawn worktree --capacity 8 --permission-mode auto")
+
+    def test_shell(self):
+        a = self.chat(kind="shell", name="sh")
+        self.post("/api/chats/%s/text" % a, {"text": "echo $((40+2))x", "enter": True})
+        self.wait(lambda: "42x" in self.screen(a))
+
+    def test_bad_input(self):
+        a = self.chat(name="a")
+        for path, body, want in [
+            ("/api/chats", {"project": "../x"}, 400), ("/api/chats", {"project": "nope"}, 404), ("/api/chats", {"mode": "x"}, 400),
+            ("/api/chats", {"kind": "server"}, 400), ("/api/chats/%s/key" % a, {"key": "C-b"}, 400),
+            ("/api/chats/deadbeef/stop", {}, 404), ("/api/chats/..%2f/stop", {}, 404), ("/api/chats/ABCDEF12/stop", {}, 404),
+            ("/api/projects", {"repo": "--upload-pack=x"}, 400), ("/api/projects", {"repo": "file:///etc"}, 400),
+            ("/api/projects", {"repo": "ext::sh -c id"}, 400), ("/api/projects", {"name": ".ssh"}, 400), ("/api/projects", {"name": ""}, 400),
+        ]:
+            self.assertEqual(self.req("POST", path, body)[0], want, (path, body))
+        for path in ("/../claudebox.py", "/..%2fclaudebox.py", "/claudebox.py"):
+            self.assertEqual(self.req("GET", path)[0], 404)
+
+
+class ProxyAuth(Base):
+    def test_header_required(self):
+        for path in ("/", "/app.js", "/api/state"):
+            self.assertEqual(self.req("GET", path, X_Proxy_Secret=None)[0], 403)
+            self.assertEqual(self.req("GET", path, X_Proxy_Secret="wrong")[0], 403)
+            self.assertEqual(self.req("GET", path)[0], 200)
+        self.assertEqual(self.req("GET", "/auth/check")[0], 204)
+        self.assertEqual(self.req("GET", "/auth/check", X_Proxy_Secret=None)[0], 401)
+        self.assertEqual(self.req("GET", "/healthz", X_Proxy_Secret=None)[0], 200)
+        self.assertEqual(self.req("POST", "/api/chats", {}, X_Proxy_Secret=None)[0], 403)
+
+    def test_cross_site(self):
+        self.assertEqual(self.req("POST", "/api/chats", {}, X_Claudebox=None)[0], 403)
+        self.assertEqual(self.req("POST", "/api/chats", {}, Origin="https://evil.example")[0], 403)
+        self.assertEqual(self.req("POST", "/api/chats", {}, Origin="http://127.0.0.1:%d" % self.port)[0], 200)
+
+    def test_config(self):
+        for bad in ({"CLAUDEBOX_AUTH": "x"}, {"CLAUDEBOX_PROXY_SECRET": "short"}, {"CLAUDEBOX_DEFAULT_MODE": "x"}, {"CLAUDEBOX_AUTH": "password"}):
+            with self.assertRaises(SystemExit):
+                claudebox.Config({**self.env, **bad})
+
+
+class PasswordAuth(Base):
+    auth = {"CLAUDEBOX_AUTH": "password", "CLAUDEBOX_PASSWORD": SECRET}
+
+    def test_login(self):
+        self.assertEqual(self.req("GET", "/api/state")[0], 401)
+        self.assertEqual(self.req("POST", "/api/chats", {})[0], 401)
+        self.assertEqual(self.req("GET", "/")[0], 200)
+        self.assertEqual(self.req("POST", "/api/login", {"password": "wrong"})[0], 401)
+        self.assertEqual(self.req("POST", "/api/login", {"password": SECRET}, X_Forwarded_Proto="https")[0], 200)
+        raw = self.headers["Set-Cookie"]
+        self.assertIn("HttpOnly; SameSite=Strict; Secure", raw)
+        cookie = raw.split(";")[0]
+        self.assertEqual(self.req("GET", "/api/state", Cookie=cookie)[0], 200)
+        self.assertEqual(self.req("GET", "/auth/check", Cookie=cookie)[0], 204)
+        exp, sig = cookie.split("=")[1].split(".")
+        self.assertEqual(self.req("GET", "/api/state", Cookie="claudebox=%d.%s" % (int(exp) + 1, sig))[0], 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

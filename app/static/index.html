@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#191a1c" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>claudebox</title>
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="app.webmanifest" crossorigin="use-credentials">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main id="home" hidden>
+  <header><h1 id="title">claudebox</h1><button id="logout" class="quiet" data-t="logout" hidden></button></header>
+  <p id="banner" class="banner" hidden></p>
+  <button id="new" class="primary big" data-t="newChat"></button>
+  <section><ul id="chats"></ul><p id="empty" class="muted" data-t="empty" hidden></p></section>
+  <section>
+    <div class="row"><h2 data-t="projects"></h2><button id="addProject" class="quiet" data-t="addProject"></button></div>
+    <p class="muted" data-t="projectsHint"></p>
+    <ul id="projects"></ul>
+    <button id="shell" class="quiet" data-t="openShell"></button>
+  </section>
+</main>
+
+<section id="term" hidden>
+  <header>
+    <button id="back" class="quiet" data-tl="back">‹</button>
+    <strong id="termName"></strong>
+    <button id="termRemote" class="quiet"></button>
+    <button id="termMenu" class="quiet" data-tl="actions">⋯</button>
+  </header>
+  <iframe id="frame" title="Terminal" allow="clipboard-read; clipboard-write"></iframe>
+  <div id="keys">
+    <button data-key="Escape">Esc</button><button data-key="BTab">⇧Tab</button><button data-key="Tab">Tab</button>
+    <button data-key="Up">↑</button><button data-key="Down">↓</button><button data-key="Left">←</button><button data-key="Right">→</button>
+    <button data-key="Enter">⏎</button><button data-key="C-c">Ctrl C</button>
+  </div>
+  <form id="composer"><textarea id="text" rows="1" data-tp="composer" autocapitalize="sentences"></textarea><button class="primary" data-t="send"></button></form>
+</section>
+
+<form id="login" hidden>
+  <h1>claudebox</h1>
+  <input type="text" name="username" value="claudebox" autocomplete="username" hidden>
+  <label><span data-t="password"></span><input id="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary big" data-t="login"></button>
+</form>
+
+<dialog id="newDialog"><form method="dialog">
+  <h2 data-t="newChat"></h2>
+  <label><span data-t="project"></span><select id="nProject"></select></label>
+  <label><span data-t="name"></span><input id="nName" maxlength="60" data-tp="optional"></label>
+  <label><span data-t="mode"></span><select id="nMode"></select></label>
+  <label class="check"><input type="checkbox" id="nRemote"><span><b data-t="remote"></b><small data-t="remoteHint"></small></span></label>
+  <label class="check" id="nWorktreeRow"><input type="checkbox" id="nWorktree"><span><b data-t="worktree"></b><small data-t="worktreeHint"></small></span></label>
+  <div class="row end"><button type="button" class="quiet" data-close data-t="cancel"></button><button value="ok" class="primary" data-t="start"></button></div>
+</form></dialog>
+
+<dialog id="projectDialog"><form method="dialog">
+  <h2 data-t="addProject"></h2>
+  <label><span data-t="repo"></span><input id="pRepo" data-tp="repoPh" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+  <label><span data-t="folder"></span><input id="pName" data-tp="folderPh" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+  <div class="row end"><button type="button" class="quiet" data-close data-t="cancel"></button><button value="ok" class="primary" data-t="add"></button></div>
+</form></dialog>
+
+<dialog id="menuDialog"><form method="dialog"><h2 id="menuTitle"></h2><div id="menuItems"></div><button type="button" class="quiet big" data-close data-t="cancel"></button></form></dialog>
+<dialog id="askDialog"><form method="dialog"><p id="askText"></p><input id="askInput" maxlength="60">
+  <div class="row end"><button type="button" class="quiet" data-close data-t="cancel"></button><button value="ok" class="primary">OK</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

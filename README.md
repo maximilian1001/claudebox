@@ -1,0 +1,66 @@
+# claudebox
+
+Run several [Claude Code](https://code.claude.com/docs) sessions in one container and use them from a phone or any browser.
+
+- Start parallel chats with one tap. Closing the browser does not stop them.
+- Full terminal, plus a message box and a key bar (Esc, Tab, arrows, Ctrl C) for phones
+- [Remote Control](https://code.claude.com/docs/en/remote-control) per chat, or per project so that you can start new chats from the Claude app
+- Optional Git worktree per chat, so parallel chats do not collide
+- Chats are resumed after a container restart
+- Tools included: git, gh, Python with uv, Node.js, Go, build tools, ripgrep, jq, sqlite and more
+
+claudebox is an independent project, not affiliated with or endorsed by Anthropic. Claude Code is not part of the image. It is downloaded from Anthropic on first start.
+
+## Quick start
+
+```sh
+docker build -t claudebox .
+docker run -d --name claudebox -p 127.0.0.1:8080:8080 -v claudebox-home:/home/dev \
+  -e CLAUDEBOX_PASSWORD='a long random password' claudebox
+```
+
+1. Open http://localhost:8080 and sign in.
+2. Start a chat. Claude Code asks you to sign in once. Remote Control needs a claude.ai account, API keys do not work for it.
+3. For private repositories, open a plain terminal and run `gh auth login`, then `gh auth setup-git`.
+
+More setups are in [`examples/`](examples).
+
+## Security
+
+Whoever can open claudebox has a shell with everything the container can reach. Use HTTPS, and put your own sign-in in front if it is reachable from the internet. The Claude and GitHub logins are stored in the home volume, so treat it and its backups as secret.
+
+| `CLAUDEBOX_AUTH` | Meaning |
+|---|---|
+| `password` (default) | Built-in sign-in with `CLAUDEBOX_PASSWORD` |
+| `proxy` | A reverse proxy does the sign-in and proves itself with the header `X-Proxy-Secret` |
+| `none` | No protection. Only for a trusted local machine |
+
+## Settings
+
+Values marked * can also be read from a file with the suffix `_FILE`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CLAUDEBOX_PASSWORD`* | | Password, at least 12 characters |
+| `CLAUDEBOX_PROXY_SECRET`* | | Shared secret for `proxy`, at least 12 characters |
+| `CLAUDEBOX_DEFAULT_MODE` | `auto` | `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` |
+| `CLAUDEBOX_DEFAULT_REMOTE_CONTROL` | `1` | Preselect Remote Control for new chats |
+| `CLAUDEBOX_REMOTE_CAPACITY` | `8` | Parallel chats per project started from the Claude app |
+| `CLAUDEBOX_TITLE` | `claudebox` | Title of the page |
+| `CLAUDEBOX_FONT_SIZE` | `13` | Terminal font size |
+| `CLAUDEBOX_PROJECTS_DIR` | `~/projects` | Where projects are stored |
+| `CLAUDEBOX_CLAUDE_CHANNEL` | `latest` | `latest`, `stable` or a version, for the first installation |
+| `CLAUDEBOX_SUDO` | `0` | Passwordless sudo inside the container |
+| `PUID`, `PGID` | `1000` | Owner of the files in the home volume |
+
+Own setup steps: mount scripts to `/etc/claudebox/init.d/*.sh` or create `~/.claudebox/init.sh`. They run as the normal user on every start.
+
+## Good to know
+
+- Do not set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, it disables Remote Control.
+- After a container restart, chats continue with their history, but a step that was running is lost. Chats started from the Claude app through the project switch are not reopened.
+- Run only one instance per home volume.
+
+## Development
+
+`python3 -m unittest discover tests` needs Linux with tmux and git. A fake `claude` is used, so no account is needed.

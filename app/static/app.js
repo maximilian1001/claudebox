@@ -1,0 +1,195 @@
+'use strict';
+const TEXT = {
+  en: { newChat: 'New chat', empty: 'No chats yet. Start one above.', projects: 'Projects', addProject: 'Add project', logout: 'Sign out',
+    projectsHint: 'With the switch on, you can also start new chats for a project directly in the Claude app.',
+    openShell: 'Open a plain terminal', back: 'Back', actions: 'Actions', composer: 'Message', send: 'Send', password: 'Password', login: 'Sign in',
+    project: 'Project', name: 'Name', optional: 'Optional', mode: 'Permissions', remote: 'Remote Control', remoteHint: 'Shows the chat in the Claude app and on claude.ai/code',
+    worktree: 'Own working copy', worktreeHint: 'Git worktree with its own branch, so parallel chats do not collide', cancel: 'Cancel', start: 'Start',
+    repo: 'Repository', repoPh: 'owner/repo or URL, empty for a new project', folder: 'Folder name', folderPh: 'Taken from the repository', add: 'Add',
+    running: 'Running', stopped: 'Stopped', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app',
+    server: 'Accepts new chats from the Claude app', shell: 'Terminal', restart: 'Restart', restartQ: 'Restart this chat? The history stays, a running step is cancelled.',
+    resume: 'Resume', stop: 'Stop', remove: 'Remove from list', removeQ: 'Remove this chat from the list? The branch and the Claude history stay.', rename: 'Rename',
+    remoteOn: 'Turn on Remote Control', remoteOff: 'Turn off Remote Control', remoteOffQ: 'Turning it off restarts the chat. The history stays, a running step is cancelled.',
+    remoteSent: 'Sent /remote-control to the chat', kept: 'Working copy has changes and was kept: ', cloning: 'Adding project…', noClaude: 'Claude Code is not installed. Check the container log.', offline: 'No connection to the server',
+    m_default: 'Ask before changes', m_acceptEdits: 'Edit files freely, ask for commands', m_plan: 'Plan only', m_auto: 'Auto', m_bypassPermissions: 'Never ask',
+    e_bad_password: 'Wrong password', e_no_project: 'Project not found', e_bad_project: 'Invalid project name', e_bad_repo: 'Invalid repository', e_project_exists: 'A project with this name already exists',
+    e_git_failed: 'Git failed', e_worktree_failed: 'Could not create the working copy. A new project needs a first commit', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
+  de: { newChat: 'Neuer Chat', empty: 'Noch keine Chats. Starte oben einen.', projects: 'Projekte', addProject: 'Projekt hinzufügen', logout: 'Abmelden',
+    projectsHint: 'Mit eingeschaltetem Schalter startest du neue Chats für ein Projekt auch direkt in der Claude-App.',
+    openShell: 'Einfaches Terminal öffnen', back: 'Zurück', actions: 'Aktionen', composer: 'Nachricht', send: 'Senden', password: 'Passwort', login: 'Anmelden',
+    project: 'Projekt', name: 'Name', optional: 'Optional', mode: 'Rechte', remote: 'Remote Control', remoteHint: 'Zeigt den Chat in der Claude-App und auf claude.ai/code',
+    worktree: 'Eigene Arbeitskopie', worktreeHint: 'Git-Worktree mit eigenem Branch, damit sich parallele Chats nicht stören', cancel: 'Abbrechen', start: 'Starten',
+    repo: 'Repository', repoPh: 'owner/repo oder URL, leer für ein neues Projekt', folder: 'Ordnername', folderPh: 'Wird vom Repository übernommen', add: 'Hinzufügen',
+    running: 'Läuft', stopped: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar',
+    server: 'Nimmt neue Chats aus der Claude-App an', shell: 'Terminal', restart: 'Neu starten', restartQ: 'Chat neu starten? Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
+    resume: 'Fortsetzen', stop: 'Beenden', remove: 'Aus der Liste entfernen', removeQ: 'Chat aus der Liste entfernen? Branch und Claude-Verlauf bleiben erhalten.', rename: 'Umbenennen',
+    remoteOn: 'Remote Control einschalten', remoteOff: 'Remote Control ausschalten', remoteOffQ: 'Beim Ausschalten startet der Chat neu. Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
+    remoteSent: '/remote-control an den Chat gesendet', kept: 'Arbeitskopie enthält Änderungen und bleibt liegen: ', cloning: 'Projekt wird hinzugefügt …', noClaude: 'Claude Code ist nicht installiert. Sieh ins Container-Log.', offline: 'Keine Verbindung zum Server',
+    m_default: 'Vor Änderungen fragen', m_acceptEdits: 'Dateien frei, Befehle fragen', m_plan: 'Nur planen', m_auto: 'Auto', m_bypassPermissions: 'Nie fragen',
+    e_bad_password: 'Falsches Passwort', e_no_project: 'Projekt nicht gefunden', e_bad_project: 'Ungültiger Projektname', e_bad_repo: 'Ungültiges Repository', e_project_exists: 'Ein Projekt mit diesem Namen gibt es schon',
+    e_git_failed: 'Git-Fehler', e_worktree_failed: 'Arbeitskopie ließ sich nicht anlegen. Ein neues Projekt braucht einen ersten Commit', e_not_git: 'Projekt ist kein Git-Repository', e_dir_missing: 'Ordner gibt es nicht mehr', e_timeout: 'Hat zu lange gedauert', e_: 'Das hat nicht geklappt' }
+};
+const lang = navigator.language.startsWith('de') ? 'de' : 'en';
+const t = k => TEXT[lang][k] ?? k;
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+let state = null, last = '', current = null, toastTimer;
+
+document.documentElement.lang = lang;
+document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t(e.dataset.t); });
+document.querySelectorAll('[data-tl]').forEach(e => { e.ariaLabel = t(e.dataset.tl); });
+document.querySelectorAll('[data-tp]').forEach(e => { e.placeholder = t(e.dataset.tp); if (!e.labels?.length) e.ariaLabel = t(e.dataset.tp); });
+
+function toast(msg, ms = 5000) {
+  clearTimeout(toastTimer); $('toast').textContent = msg; $('toast').hidden = false;
+  if (ms) toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
+}
+async function api(path, body) {
+  let r;
+  try {
+    r = await fetch('api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Claudebox': '1' }, body: JSON.stringify(body) });
+  } catch { throw new Error(t('offline')); }
+  const data = await r.json().catch(() => null);
+  if (r.status === 401 && path !== 'login') { show('login'); throw new Error(''); }
+  // an expired sign-in at an upstream proxy answers with its HTML page
+  if (!data) { if (r.redirected || r.ok) location.reload(); throw new Error(t('offline')); }
+  if (!r.ok) throw new Error((TEXT[lang]['e_' + data.error] || t('e_')) + (data.detail ? ': ' + data.detail : ''));
+  return data;
+}
+const act = fn => async (...a) => { try { await fn(...a); } catch (e) { if (e.message) toast(e.message); } };
+function show(view) { for (const v of ['home', 'term', 'login']) $(v).hidden = v !== view; }
+function dialog(id) {
+  return new Promise(res => { const d = $(id); d.returnValue = ''; d.addEventListener('close', () => res(d.returnValue), { once: true }); d.showModal(); });
+}
+async function ask(text, value) {
+  $('askText').textContent = text; $('askInput').hidden = value === undefined; $('askInput').value = value ?? ''; $('askInput').ariaLabel = text;
+  return (await dialog('askDialog')) === 'ok' ? (value === undefined ? true : $('askInput').value) : null;
+}
+
+async function refresh() {
+  const s = await api('state');
+  state = s;
+  if (!$('login').hidden) route();
+  const key = JSON.stringify({ ...s, chats: s.chats.map(c => ({ ...c, activity: 0 })) });
+  if (key === last) return;
+  last = key; render();
+}
+function render() {
+  document.title = $('title').textContent = state.title;
+  $('logout').hidden = !state.logout;
+  $('banner').hidden = state.claude; $('banner').textContent = t('noClaude');
+  const chats = state.chats.filter(c => c.kind !== 'server');
+  $('empty').hidden = chats.length > 0;
+  $('chats').replaceChildren(...chats.map(c => {
+    const info = [c.kind === 'shell' ? t('shell') : c.project, c.remote && 'Remote Control', c.branch, c.title].filter(Boolean).join(' · ');
+    const open = el('button', { className: 'open', onclick: () => openChat(c) }, el('b', { textContent: c.name }),
+      el('small', {}, el('span', { className: 's-' + c.status, textContent: t(c.status) }), info ? ' · ' + info : ''));
+    return el('li', {}, open, el('button', { className: 'quiet', textContent: '⋯', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }));
+  }));
+  $('projects').replaceChildren(...state.projects.map(p => {
+    const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = srv?.status === 'running';
+    const box = el('input', { type: 'checkbox', checked: on, onchange: act(async () => {
+      box.disabled = true;
+      try {
+        if (on) await api(`chats/${srv.id}/stop`, {}); else location.hash = (await api('chats', { kind: 'server', project: p.name, name: p.name })).id;
+      } finally { last = ''; await refresh(); }
+    }) });
+    const label = el('div', { className: 'pname', textContent: p.name });
+    const li = el('li', {}, label, el('label', { className: 'switch' }, box, t('fromApp')));
+    if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet', textContent: '›', ariaLabel: t('shell') + ': ' + p.name, onclick: () => openChat(srv) }));
+    return li;
+  }));
+  if (current) termHeader();
+}
+const openChat = act(async c => { if (c.status === 'stopped') { await api(`chats/${c.id}/restart`, {}); await refresh(); } location.hash = c.id; });
+
+function termHeader() {
+  const c = state.chats.find(x => x.id === current);
+  $('termName').textContent = c ? c.name : '';
+  $('termRemote').hidden = !c || c.kind !== 'chat' || c.remote;
+  $('termRemote').textContent = t('remote');
+}
+function route() {
+  const id = location.hash.slice(1);
+  if (/^[0-9a-f]{8}$/.test(id)) {
+    show('term');
+    if (current !== id) { current = id; $('frame').src = 'term/?arg=' + id; }
+    if (state) termHeader();
+  } else { current = null; $('frame').src = 'about:blank'; show('home'); }
+}
+const setRemote = act(async c => {
+  if (c.remote && !await ask(t('remoteOffQ'))) return;
+  await api(`chats/${c.id}/remote`, { on: !c.remote });
+  if (!c.remote && c.status === 'running') toast(t('remoteSent')); else reloadFrame();
+  await refresh();
+});
+function reloadFrame() { if (current) { const f = $('frame'); f.src = 'about:blank'; setTimeout(() => { f.src = 'term/?arg=' + current; }, 400); } }
+const menu = act(async id => {
+  const c = state.chats.find(x => x.id === id); if (!c) return;
+  const items = [], fns = [];
+  const add = (label, fn, cls = '') => items.push(el('button', { value: String(items.length), className: cls, textContent: t(label) })) && fns.push(fn);
+  const post = (action, body = {}) => api(`chats/${id}/${action}`, body);
+  const back = () => { if (current === id) location.hash = ''; };
+  if (c.kind === 'chat') add(c.remote ? 'remoteOff' : 'remoteOn', () => setRemote(c));
+  add('rename', async () => { const n = await ask(t('rename'), c.name); if (n) await post('rename', { name: n }); });
+  if (c.status === 'stopped') add('resume', () => openChat(c));
+  else {
+    add('restart', async () => { if (await ask(t('restartQ'))) { await post('restart'); reloadFrame(); } });
+    add('stop', async () => { await post('stop'); back(); });
+  }
+  add('remove', async () => { if (await ask(t('removeQ'))) { const r = await post('delete'); back(); if (r.kept) toast(t('kept') + r.kept, 9000); } }, 'danger');
+  $('menuTitle').textContent = c.name; $('menuItems').replaceChildren(...items);
+  const v = await dialog('menuDialog');
+  if (v !== '') { await fns[+v](); await refresh(); }
+});
+
+function syncWorktree() {
+  const p = state.projects.find(x => x.name === $('nProject').value);
+  $('nWorktreeRow').hidden = !p?.git;
+  $('nWorktree').checked = !!p?.git && state.chats.some(c => c.project === p.name && c.kind === 'chat' && c.status === 'running');
+}
+$('new').onclick = act(async () => {
+  await refresh();
+  const prev = localStorage.getItem('project');
+  $('nProject').replaceChildren(...state.projects.map(p => new Option(p.name, p.name)), new Option(t('noProject'), ''));
+  if (state.projects.some(p => p.name === prev)) $('nProject').value = prev;
+  $('nMode').replaceChildren(...state.modes.map(m => new Option(t('m_' + m), m))); $('nMode').value = state.defaults.mode;
+  $('nRemote').checked = state.defaults.remote; $('nName').value = ''; syncWorktree();
+  if (await dialog('newDialog') !== 'ok') return;
+  const project = $('nProject').value;
+  localStorage.setItem('project', project);
+  const r = await api('chats', { project, name: $('nName').value, mode: $('nMode').value, remote: $('nRemote').checked, worktree: !$('nWorktreeRow').hidden && $('nWorktree').checked });
+  await refresh(); location.hash = r.id;
+});
+$('nProject').onchange = syncWorktree;
+$('addProject').onclick = act(async () => {
+  $('pRepo').value = $('pName').value = '';
+  if (await dialog('projectDialog') !== 'ok') return;
+  toast(t('cloning'), 0);
+  const r = await api('projects', { repo: $('pRepo').value, name: $('pName').value });
+  localStorage.setItem('project', r.name); $('toast').hidden = true; await refresh();
+});
+$('shell').onclick = act(async () => { const r = await api('chats', { kind: 'shell', name: t('shell') }); await refresh(); location.hash = r.id; });
+$('back').onclick = () => { location.hash = ''; };
+$('termMenu').onclick = () => menu(current);
+$('termRemote').onclick = () => setRemote(state.chats.find(c => c.id === current));
+$('logout').onclick = act(async () => { await api('logout', {}); location.reload(); });
+$('login').onsubmit = act(async e => { e.preventDefault(); await api('login', { password: $('password').value }); $('password').value = ''; await refresh(); route(); });
+document.querySelectorAll('[data-key]').forEach(b => {
+  b.onpointerdown = e => e.preventDefault(); // keep the on-screen keyboard open
+  b.onclick = act(() => api(`chats/${current}/key`, { key: b.dataset.key }));
+});
+const grow = () => { const x = $('text'); x.style.height = 'auto'; x.style.height = x.scrollHeight + 2 + 'px'; };
+$('text').oninput = grow;
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('composer').requestSubmit(); } };
+$('composer').onsubmit = act(async e => {
+  e.preventDefault();
+  const text = $('text').value; $('text').value = ''; grow();
+  try { await api(`chats/${current}/text`, { text, enter: true }); } catch (err) { $('text').value = text; grow(); throw err; }
+});
+addEventListener('hashchange', route);
+const tick = act(refresh);
+refresh().then(route, e => { if (e.message) toast(e.message); });
+setInterval(() => { if (!document.hidden && $('login').hidden) tick(); }, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('login').hidden) tick(); });
+document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(''); });
