@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "app"))
 import claudebox  # noqa: E402
 
 SECRET = "correct-horse-battery"
+for name in [n for n in os.environ if n.startswith("CLAUDEBOX_")]:
+    del os.environ[name]  # settings of a surrounding claudebox must not leak in
 
 
 class Base(unittest.TestCase):
@@ -69,7 +71,10 @@ class Base(unittest.TestCase):
         return self.deck.tmux("capture-pane", "-p", "-t", "=c-%s:" % cid)
 
     def calls(self):
-        return open(self.log).read().splitlines() if os.path.exists(self.log) else []
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log) as f:
+            return f.read().splitlines()
 
     def chat(self, **kw):
         n = len(self.calls())
@@ -106,7 +111,8 @@ class Chats(Base):
         # /clear moved the chat to another session
         new = str(uuid.uuid4())
         open(os.path.join(self.tmp.name, ".claude/projects/x", new + ".jsonl"), "w").close()
-        open(os.path.join(self.tmp.name, ".claudebox/sessions", a), "w").write(new)
+        with open(os.path.join(self.tmp.name, ".claudebox/sessions", a), "w") as f:
+            f.write(new)
         self.deck.tmux("kill-server")
         self.server.shutdown()
         self.server.server_close()
@@ -152,6 +158,15 @@ class Chats(Base):
         a = self.chat(kind="shell", name="sh")
         self.post("/api/chats/%s/text" % a, {"text": "echo $((40+2))x", "enter": True})
         self.wait(lambda: "42x" in self.screen(a))
+
+    def test_input_while_scrolled_back(self):
+        a = self.chat(name="a")
+        for i, send in enumerate((lambda: self.post("/api/chats/%s/text" % a, {"text": "x0", "enter": True}),
+                                  lambda: (self.post("/api/chats/%s/text" % a, {"text": "x1"}),
+                                           self.deck.tmux("copy-mode", "-t", "=c-%s:" % a), self.post("/api/chats/%s/key" % a, {"key": "Enter"})))):
+            self.deck.tmux("copy-mode", "-t", "=c-%s:" % a)
+            send()
+            self.wait(lambda: "GOT:x%d" % i in self.screen(a))
 
     def test_bad_input(self):
         a = self.chat(name="a")

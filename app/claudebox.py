@@ -278,7 +278,10 @@ class Deck:
         exclude = self.git(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").stdout.strip()
         line = "/.claude/worktrees/"
         try:
-            old = open(exclude, encoding="utf-8").read() if os.path.exists(exclude) else ""
+            old = ""
+            if os.path.exists(exclude):
+                with open(exclude, encoding="utf-8") as f:
+                    old = f.read()
             if line not in old.splitlines():
                 os.makedirs(os.path.dirname(exclude), exist_ok=True)
                 with open(exclude, "a", encoding="utf-8") as f:
@@ -346,8 +349,15 @@ class Deck:
         self.chat(cid)
         if key not in KEYS:
             raise UserError("bad_key")
-        self.tmux("send-keys", "-t", "=c-%s:" % cid, key)
+        self.tmux("send-keys", "-t", self.input_target(cid), key)
         return {}
+
+    def input_target(self, cid):
+        """Leave the scrollback first: while it is open, tmux takes key presses for itself."""
+        target = "=c-%s:" % cid
+        if self.tmux("display-message", "-p", "-t", target, "#{pane_in_mode}").strip() not in ("", "0"):
+            self.tmux("send-keys", "-X", "-t", target, "cancel", check=False)
+        return target
 
     def type_text(self, cid, text, enter):
         self.chat(cid)
@@ -355,7 +365,7 @@ class Deck:
             raise UserError("bad_request")
         # drop control characters: they would act as key presses
         text = "".join(ch for ch in text.replace("\r\n", "\n") if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127 and not 128 <= ord(ch) < 160))
-        target = "=c-%s:" % cid
+        target = self.input_target(cid)
         if text:
             buf = "t-" + secrets.token_hex(4)
             self.tmux("load-buffer", "-b", buf, "-", stdin=text)

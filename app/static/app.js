@@ -187,6 +187,19 @@ $('composer').onsubmit = act(async e => {
   const text = $('text').value; $('text').value = ''; grow();
   try { await api(`chats/${current}/text`, { text, enter: true }); } catch (err) { $('text').value = text; grow(); throw err; }
 });
+// The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
+$('frame').onload = () => {
+  const doc = $('frame').contentDocument; let y = null;
+  if (!doc) return;
+  doc.addEventListener('touchstart', e => { y = e.touches.length === 1 ? e.touches[0].clientY : null; }, { capture: true, passive: true });
+  doc.addEventListener('touchmove', e => {
+    if (y === null) return;
+    e.preventDefault(); e.stopPropagation();
+    const p = e.touches[0], target = doc.querySelector('.xterm-screen');
+    for (; target && Math.abs(p.clientY - y) >= 30; y += Math.sign(p.clientY - y) * 30)
+      target.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(y - p.clientY), deltaMode: 1, clientX: p.clientX, clientY: p.clientY, bubbles: true, cancelable: true }));
+  }, { capture: true, passive: false });
+};
 addEventListener('hashchange', route);
 const tick = act(refresh);
 refresh().then(route, e => { if (e.message) toast(e.message); });
