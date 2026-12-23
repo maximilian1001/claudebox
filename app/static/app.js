@@ -43,6 +43,11 @@ document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t(e.dataset
 document.querySelectorAll('[data-tl]').forEach(e => { e.ariaLabel = t(e.dataset.tl); });
 document.querySelectorAll('[data-tp]').forEach(e => { e.placeholder = t(e.dataset.tp); if (!e.labels?.length) e.ariaLabel = t(e.dataset.tp); });
 
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
+  svg.setAttribute('class', 'i'); svg.setAttribute('aria-hidden', 'true'); use.setAttribute('href', '#i-' + name); svg.append(use);
+  return svg;
+}
 function toast(msg, ms = 5000) {
   clearTimeout(toastTimer); $('toast').textContent = msg; $('toast').hidden = false;
   if (ms) toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
@@ -85,9 +90,9 @@ function render() {
   $('empty').hidden = chats.length > 0;
   $('chats').replaceChildren(...chats.map(c => {
     const info = [c.kind === 'shell' ? t('shell') : c.project, c.remote && 'Remote Control', c.branch, c.title].filter(Boolean).join(' · ');
-    const open = el('button', { className: 'open', onclick: () => openChat(c) }, el('b', { textContent: c.name }),
-      el('small', {}, el('span', { className: 's-' + c.status, textContent: t(c.status) }), info ? ' · ' + info : ''));
-    return el('li', { className: c.id === current ? 'current' : '' }, open, el('button', { className: 'quiet', textContent: '⋯', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }));
+    const open = el('button', { className: 'open', onclick: () => openChat(c) }, el('span', { className: 'dot s-' + c.status }), el('span', {}, el('b', { textContent: c.name }),
+      el('small', {}, el('span', { className: 's-' + c.status, textContent: t(c.status) }), info ? ' · ' + info : '')));
+    return el('li', { className: c.id === current ? 'current' : '' }, open, el('button', { className: 'quiet icon', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }, icon('more')));
   }));
   $('projects').replaceChildren(...state.projects.map(p => {
     const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = ['running', 'waiting'].includes(srv?.status);
@@ -97,10 +102,11 @@ function render() {
         if (on) await api(`chats/${srv.id}/stop`, {}); else location.hash = (await api('chats', { kind: 'server', project: p.name, name: p.name })).id;
       } finally { last = ''; await refresh(); }
     }) });
-    const label = el('div', { className: 'pname', textContent: p.name });
-    const li = el('li', {}, label, el('label', { className: 'switch' }, box, t('fromApp')));
-    if (srv?.status === 'failed') label.append(el('small', { className: 's-failed', textContent: ' · ' + t('failed') }));
-    if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet' + (srv.status === 'waiting' ? ' confirm' : ''), textContent: srv.status === 'waiting' ? t('waiting') + ' ›' : '›', ariaLabel: (srv.status === 'waiting' ? t('waiting') : t('shell')) + ': ' + p.name, onclick: () => openChat(srv) }));
+    const failed = srv?.status === 'failed';
+    const li = el('li', {}, el('label', { className: 'switch' }, el('span', {}, el('b', { textContent: p.name }),
+      el('small', { className: failed ? 's-failed' : '', textContent: t(failed ? 'failed' : 'fromApp') })), box));
+    const waiting = srv?.status === 'waiting';
+    if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet ' + (waiting ? 'confirm' : 'icon'), ariaLabel: t(waiting ? 'waiting' : 'shell') + ': ' + p.name, onclick: () => openChat(srv) }, ...(waiting ? [t('waiting')] : []), icon('next')));
     return li;
   }));
   if (current) termHeader();
@@ -110,6 +116,7 @@ const openChat = act(async c => { if (c.status === 'stopped') { await api(`chats
 function termHeader() {
   const c = state.chats.find(x => x.id === current);
   $('termName').textContent = c ? c.name : '';
+  $('termDot').className = 'dot s-' + (c?.status === 'waiting' ? 'running' : c?.status);
   $('termRemote').hidden = !c || c.kind !== 'chat' || c.remote;
   $('termRemote').textContent = t('remote');
 }
@@ -229,7 +236,6 @@ function completeLinks(win, id) {
     return { set opener(_) {}, location: { set href(url) { go(url); } } };
   };
 }
-// The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 // The terminal measures its font once, so the bundled one has to be loaded first and then set again.
 async function useFont(win) {
   const load = (family, file, weight) => new win.FontFace(family, `url(${new URL(file, location.href)})`, { weight }).load();
@@ -245,6 +251,7 @@ async function useFont(win) {
   if (!family.includes('ClaudeboxSymbols')) family += ', ClaudeboxSymbols'; // another font is configured
   win.term.options.fontFamily = 'monospace'; win.term.options.fontFamily = family; win.term.fit?.();
 }
+// The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 $('frame').onload = () => {
   const doc = $('frame').contentDocument; let y = null;
   if (!doc || !current) return;
