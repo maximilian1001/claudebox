@@ -48,7 +48,9 @@ RUN case "$TARGETARCH" in \
     tar -xzf caddy.tgz -C /usr/local/bin --no-same-owner caddy; \
     chmod 755 /usr/local/bin/ttyd; rm -f /tmp/*.t*z
 
-RUN useradd -m -u 1000 -s /bin/bash dev && mkdir -p /etc/claudebox/init.d
+# Network storage often reports another file owner, which git refuses by default. There is only one user here.
+RUN useradd -m -u 1000 -s /bin/bash dev && mkdir -p /etc/claudebox/init.d \
+ && git config --system --add safe.directory '*'
 
 COPY image/Caddyfile image/tmux.conf /etc/claudebox/
 COPY --chmod=755 image/entrypoint.sh image/run.sh image/attach.sh image/dind-launcher.sh /usr/lib/claudebox/

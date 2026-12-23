@@ -14,7 +14,7 @@ const TEXT = {
     copy: 'Copy', copyTitle: 'Links and text', copyAll: 'Copy all text', copied: 'Copied', copyFailed: 'Blocked, select by hand', close: 'Close',
     m_default: 'Ask before changes', m_acceptEdits: 'Edit files freely, ask for commands', m_plan: 'Plan only', m_auto: 'Auto', m_bypassPermissions: 'Never ask',
     e_bad_password: 'Wrong password', e_no_project: 'Project not found', e_bad_project: 'Invalid project name', e_bad_repo: 'Invalid repository', e_project_exists: 'A project with this name already exists',
-    e_git_failed: 'Git failed', e_worktree_failed: 'Could not create the working copy. A new project needs a first commit', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
+    e_git_failed: 'Git failed', e_worktree_failed: 'Could not create the working copy', e_no_commit: 'A new project needs a first commit before it can have working copies', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
   de: { newChat: 'Neuer Chat', empty: 'Noch keine Chats. Starte oben einen.', projects: 'Projekte', addProject: 'Projekt hinzufügen', logout: 'Abmelden',
     projectsHint: 'Mit eingeschaltetem Schalter startest du neue Chats für ein Projekt auch direkt in der Claude-App.',
     placeholder: 'Wähle links einen Chat oder starte einen neuen.', openShell: 'Einfaches Terminal öffnen', back: 'Zurück', actions: 'Aktionen', composer: 'Nachricht', send: 'Senden', password: 'Passwort', login: 'Anmelden',
@@ -29,7 +29,7 @@ const TEXT = {
     copy: 'Kopieren', copyTitle: 'Links und Text', copyAll: 'Ganzen Text kopieren', copied: 'Kopiert', copyFailed: 'Gesperrt, von Hand markieren', close: 'Schließen',
     m_default: 'Vor Änderungen fragen', m_acceptEdits: 'Dateien frei, Befehle fragen', m_plan: 'Nur planen', m_auto: 'Auto', m_bypassPermissions: 'Nie fragen',
     e_bad_password: 'Falsches Passwort', e_no_project: 'Projekt nicht gefunden', e_bad_project: 'Ungültiger Projektname', e_bad_repo: 'Ungültiges Repository', e_project_exists: 'Ein Projekt mit diesem Namen gibt es schon',
-    e_git_failed: 'Git-Fehler', e_worktree_failed: 'Arbeitskopie ließ sich nicht anlegen. Ein neues Projekt braucht einen ersten Commit', e_not_git: 'Projekt ist kein Git-Repository', e_dir_missing: 'Ordner gibt es nicht mehr', e_timeout: 'Hat zu lange gedauert', e_: 'Das hat nicht geklappt' }
+    e_git_failed: 'Git-Fehler', e_worktree_failed: 'Arbeitskopie ließ sich nicht anlegen', e_no_commit: 'Ein neues Projekt braucht erst einen Commit, bevor es Arbeitskopien haben kann', e_not_git: 'Projekt ist kein Git-Repository', e_dir_missing: 'Ordner gibt es nicht mehr', e_timeout: 'Hat zu lange gedauert', e_: 'Das hat nicht geklappt' }
 };
 const lang = navigator.language.startsWith('de') ? 'de' : 'en';
 const t = k => TEXT[lang][k] ?? k;
@@ -99,6 +99,7 @@ function render() {
     }) });
     const label = el('div', { className: 'pname', textContent: p.name });
     const li = el('li', {}, label, el('label', { className: 'switch' }, box, t('fromApp')));
+    if (srv?.status === 'failed') label.append(el('small', { className: 's-failed', textContent: ' · ' + t('failed') }));
     if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet', textContent: '›', ariaLabel: t('shell') + ': ' + p.name, onclick: () => openChat(srv) }));
     return li;
   }));

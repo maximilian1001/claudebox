@@ -23,7 +23,7 @@ docker run -d --name claudebox -p 127.0.0.1:8080:8080 -v claudebox-home:/home/de
 ```
 
 1. Open http://localhost:8080 and sign in.
-2. Start a chat. Claude Code asks you to sign in once. Remote Control needs a claude.ai account, API keys do not work for it.
+2. Start a chat. Claude Code asks you to sign in once. Choose the Claude account with subscription: Remote Control does not work with a Console account (API billing).
 3. For private repositories, open a plain terminal and run `gh auth login`, then `gh auth setup-git`.
 
 More setups are in [`examples/`](examples).

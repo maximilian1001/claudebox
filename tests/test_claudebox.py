@@ -148,6 +148,11 @@ class Chats(Base):
         self.assertEqual(self.post("/api/chats/%s/delete" % b)["kept"], dirs[1])
         self.assertEqual([os.path.isdir(d) for d in dirs], [False, True])
 
+    def test_worktree_needs_commit(self):
+        self.post("/api/projects", {"name": "fresh"})
+        status, r = self.req("POST", "/api/chats", {"project": "fresh", "worktree": True})
+        self.assertEqual((status, r["error"]), (409, "no_commit"))
+
     def test_server_once_per_project(self):
         self.git_project()
         a = self.chat(kind="server", project="demo", name="demo")

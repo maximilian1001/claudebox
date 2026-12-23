@@ -293,6 +293,8 @@ class Deck:
     def add_worktree(self, repo, name, cid):
         if not os.path.exists(os.path.join(repo, ".git")):
             raise UserError("not_git")
+        if self.git(repo, "rev-parse", "--verify", "-q", "HEAD").returncode == 1:
+            raise UserError("no_commit", 409)
         slug = (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or "chat").strip("-") + "-" + cid[:4]
         path, branch = os.path.join(repo, ".claude", "worktrees", slug), "claudebox/" + slug
         r = self.git(repo, "worktree", "add", "-b", branch, path)
