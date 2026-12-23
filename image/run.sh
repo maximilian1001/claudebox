@@ -22,6 +22,7 @@ done
 trap 'kill $(jobs -p) 2>/dev/null; wait; exit 0' TERM INT
 python3 -u /usr/lib/claudebox/app/claudebox.py &
 ttyd -i 127.0.0.1 -p 7681 -b /term -W -a -O -d 3 -t disableLeaveAlert=true -t fontSize="${CLAUDEBOX_FONT_SIZE:-13}" \
+  -t fontFamily="${CLAUDEBOX_FONT_FAMILY:-ClaudeboxMono, ui-monospace, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, Roboto Mono, monospace}" \
   -t 'theme={"background":"#1b1c1e"}' /usr/lib/claudebox/attach.sh &
 XDG_DATA_HOME=/tmp/caddy XDG_CONFIG_HOME=/tmp/caddy caddy run --config /etc/claudebox/Caddyfile --adapter caddyfile &
 wait -n

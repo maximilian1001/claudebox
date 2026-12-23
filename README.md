@@ -51,6 +51,7 @@ Values marked * can also be read from a file with the suffix `_FILE`.
 | `CLAUDEBOX_REMOTE_CAPACITY` | `8` | Parallel chats per project started from the Claude app |
 | `CLAUDEBOX_TITLE` | `claudebox` | Title of the page |
 | `CLAUDEBOX_FONT_SIZE` | `13` | Terminal font size |
+| `CLAUDEBOX_FONT_FAMILY` | JetBrains Mono Nerd Font (bundled) | Terminal font, any CSS font list. Avoid `Courier`, it is very thin on Android |
 | `CLAUDEBOX_PROJECTS_DIR` | `~/projects` | Where projects are stored |
 | `CLAUDEBOX_CLAUDE_CHANNEL` | `latest` | `latest`, `stable` or a version, for the first installation |
 | `CLAUDEBOX_SUDO` | `0` | Passwordless sudo inside the container |
@@ -76,3 +77,7 @@ The image contains the Docker CLI, not a daemon. The daemon runs in a second con
 ## Development
 
 `python3 -m unittest discover tests` needs Linux with tmux and git. A fake `claude` is used, so no account is needed.
+
+## Third-party
+
+The terminal uses JetBrains Mono, patched by [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) 3.5.1, under the SIL Open Font License (`app/static/jetbrains-mono-nerd-OFL.txt`).

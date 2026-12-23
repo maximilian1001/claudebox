@@ -192,6 +192,12 @@ class Chats(Base):
         self.assertEqual(self.req("GET", "/api/chats/%s/text" % a, X_Proxy_Secret=None)[0], 403)
         self.assertEqual(self.req("GET", "/api/chats/deadbeef/text")[0], 404)
 
+    def test_tmux_menus_and_prefix_are_off(self):
+        self.chat(name="a")
+        keys = self.deck.tmux("list-keys")
+        self.assertFalse([k[:60] for k in keys.splitlines() if "display-menu" in k or "-T prefix" in k])
+        self.assertEqual(self.deck.tmux("show-options", "-gv", "prefix").strip().lower(), "none")
+
     def test_bad_input(self):
         a = self.chat(name="a")
         for path, body, want in [

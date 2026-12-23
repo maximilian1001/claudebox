@@ -230,12 +230,25 @@ function completeLinks(win, id) {
   };
 }
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
+// The terminal measures its font once, so the bundled one has to be loaded first and then set again.
+async function useFont(win) {
+  const load = (weight, name) => new win.FontFace('ClaudeboxMono', `url(${new URL(`jetbrains-mono-nerd-3.5.1-${name}.woff2`, location.href)})`, { weight }).load();
+  const fonts = await Promise.all([load('400', 'regular'), load('700', 'bold')]);
+  fonts.forEach(f => win.document.fonts.add(f));
+  for (let i = 0; i < 100 && !win.term?.element; i++) await new Promise(r => setTimeout(r, 50));
+  const family = win.term?.options.fontFamily;
+  if (!family?.includes('ClaudeboxMono')) return; // another font is configured
+  win.term.options.fontFamily = 'monospace'; win.term.options.fontFamily = family; win.term.fit?.();
+}
 $('frame').onload = () => {
   const doc = $('frame').contentDocument; let y = null;
   if (!doc || !current) return;
   doc.documentElement.style.colorScheme = 'dark'; // dark scroll bar next to the terminal
   completeLinks($('frame').contentWindow, current);
+  useFont($('frame').contentWindow).catch(() => {}); // without it the system font stays
   if (matchMedia('(pointer: fine)').matches) $('frame').contentWindow.focus();
+  // the terminal would send Ctrl+V as a control character; keep it away so that the browser pastes
+  doc.addEventListener('keydown', e => { if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') e.stopImmediatePropagation(); }, true);
   doc.addEventListener('touchstart', e => { y = e.touches.length === 1 ? e.touches[0].clientY : null; }, { capture: true, passive: true });
   doc.addEventListener('touchmove', e => {
     if (y === null) return;

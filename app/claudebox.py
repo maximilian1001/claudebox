@@ -34,7 +34,7 @@ ESCAPE_RE = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b\[[0-9;:?]*[ -/]*
 LINK_RE = re.compile(r"https?://[^\s<>\"'`│]+")
 MAX_BODY = 256 * 1024
 COOKIE = "claudebox"
-CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+CTYPES = {".woff2": "font/woff2", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
           ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
 
@@ -535,7 +535,8 @@ class Handler(BaseHTTPRequestHandler):
         if "/" in name or "\\" in name or ext not in CTYPES or not os.path.isfile(full):
             return self.send(404, {"error": "not_found"})
         with open(full, "rb") as f:
-            self.send(200, f.read(), CTYPES[ext])
+            # fonts are large and carry their version in the file name
+            self.send(200, f.read(), CTYPES[ext], {"Cache-Control": "public, max-age=31536000, immutable"} if ext == ".woff2" else ())
 
     do_HEAD = do_GET
 
