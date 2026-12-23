@@ -65,7 +65,7 @@ class Base(unittest.TestCase):
             if fn():
                 return
             time.sleep(0.05)
-        self.fail("timed out")
+        self.fail("timed out: %r, screens: %r" % (self.deck.panes(), {c: self.screen(c)[-300:] for c in self.deck.chats if "c-" + c in self.deck.panes()}))
 
     def screen(self, cid):
         return self.deck.tmux("capture-pane", "-p", "-t", "=c-%s:" % cid)
