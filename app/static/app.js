@@ -12,6 +12,7 @@ const TEXT = {
     remoteOn: 'Turn on Remote Control', remoteOff: 'Turn off Remote Control', remoteOffQ: 'Turning it off restarts the chat. The history stays, a running step is cancelled.',
     remoteSent: 'Sent /remote-control to the chat', kept: 'Working copy has changes and was kept: ', cloning: 'Adding project…', noClaude: 'Claude Code is not installed. Check the container log.', offline: 'No connection to the server',
     copy: 'Copy', copyTitle: 'Links and text', copyAll: 'Copy all text', copied: 'Copied', copyFailed: 'Blocked, select by hand', close: 'Close',
+    lost: 'Connection lost', lostHint: 'Reconnecting automatically …', lostStuck: 'Several attempts failed.', reconnect: 'Reconnect', ended: 'Ended', endedHint: 'The history is saved.',
     m_default: 'Ask before changes', m_acceptEdits: 'Edit files freely, ask for commands', m_plan: 'Plan only', m_auto: 'Auto', m_bypassPermissions: 'Never ask',
     e_bad_password: 'Wrong password', e_no_project: 'Project not found', e_bad_project: 'Invalid project name', e_bad_repo: 'Invalid repository', e_project_exists: 'A project with this name already exists',
     e_git_failed: 'Git failed', e_worktree_failed: 'Could not create the working copy', e_no_commit: 'A new project needs a first commit before it can have working copies', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
@@ -27,6 +28,7 @@ const TEXT = {
     remoteOn: 'Remote Control einschalten', remoteOff: 'Remote Control ausschalten', remoteOffQ: 'Beim Ausschalten startet der Chat neu. Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
     remoteSent: '/remote-control an den Chat gesendet', kept: 'Arbeitskopie enthält Änderungen und bleibt liegen: ', cloning: 'Projekt wird hinzugefügt …', noClaude: 'Claude Code ist nicht installiert. Sieh ins Container-Log.', offline: 'Keine Verbindung zum Server',
     copy: 'Kopieren', copyTitle: 'Links und Text', copyAll: 'Ganzen Text kopieren', copied: 'Kopiert', copyFailed: 'Gesperrt, von Hand markieren', close: 'Schließen',
+    lost: 'Verbindung unterbrochen', lostHint: 'Wird automatisch wiederhergestellt …', lostStuck: 'Mehrere Versuche haben nicht geklappt.', reconnect: 'Neu verbinden', ended: 'Beendet', endedHint: 'Der Verlauf ist gespeichert.',
     m_default: 'Vor Änderungen fragen', m_acceptEdits: 'Dateien frei, Befehle fragen', m_plan: 'Nur planen', m_auto: 'Auto', m_bypassPermissions: 'Nie fragen',
     e_bad_password: 'Falsches Passwort', e_no_project: 'Projekt nicht gefunden', e_bad_project: 'Ungültiger Projektname', e_bad_repo: 'Ungültiges Repository', e_project_exists: 'Ein Projekt mit diesem Namen gibt es schon',
     e_git_failed: 'Git-Fehler', e_worktree_failed: 'Arbeitskopie ließ sich nicht anlegen', e_no_commit: 'Ein neues Projekt braucht erst einen Commit, bevor es Arbeitskopien haben kann', e_not_git: 'Projekt ist kein Git-Repository', e_dir_missing: 'Ordner gibt es nicht mehr', e_timeout: 'Hat zu lange gedauert', e_: 'Das hat nicht geklappt' }
@@ -122,14 +124,66 @@ function termHeader() {
   $('termStatus').replaceChildren(...(c ? [statusIcon(c.status)] : [])); $('termState').textContent = c ? t(c.status) : '';
   $('termRemote').hidden = !c || c.kind !== 'chat' || c.remote;
   $('termRemote').textContent = t('remote');
+  renderNotice();
+}
+// The connection of the open terminal. down: '' connected, 'try' reconnecting, 'stuck' gave up, 'ended' session is over
+const link = { down: '', tries: 0, timer: 0, since: 0 };
+function setLink(down) { link.down = down; link.since ||= Date.now(); if (!down) { clearTimeout(link.timer); link.since = 0; } renderNotice(); }
+function renderNotice() {
+  const c = state?.chats.find(x => x.id === current), failed = !link.down && c?.status === 'failed';
+  // a short interruption, such as returning from another app, needs no message
+  const brief = link.down === 'try' && Date.now() - link.since < 700;
+  $('notice').hidden = !current || brief || !(link.down || failed);
+  if (brief) setTimeout(renderNotice, 750);
+  if ($('notice').hidden) return;
+  $('notice').className = failed ? 'bar' : '';
+  const over = failed || link.down === 'ended', again = !c ? 'back' : failed || c.kind === 'shell' ? 'restart' : 'resume';
+  if ($('noticeIcon').dataset.kind !== link.down + failed) {
+    $('noticeIcon').dataset.kind = link.down + failed;
+    $('noticeIcon').replaceChildren(link.down === 'try' ? el('div', { className: 'spin' }) : statusIcon(link.down === 'ended' ? 'stopped' : 'failed'));
+  }
+  $('noticeTitle').textContent = t(failed ? 'failed' : link.down === 'ended' ? 'ended' : 'lost');
+  $('noticeHint').textContent = failed ? '' : link.down === 'ended' ? (c?.kind === 'chat' ? t('endedHint') : '') : t(link.down === 'try' ? 'lostHint' : 'lostStuck');
+  $('noticeButton').textContent = t(over ? again : 'reconnect');
+  $('noticeButton').onclick = act(async () => {
+    if (!over) { link.tries = 0; return reconnect(); }
+    if (!c) { location.hash = ''; return; }
+    await api(`chats/${c.id}/restart`, {}); await refresh(); link.tries = 0; setLink('try'); loadFrame(termUrl());
+  });
+}
+async function reconnect() {
+  clearTimeout(link.timer);
+  if (!current) return;
+  const id = current;
+  setLink('try');
+  try { await refresh(); } catch { if (current === id) link.timer = setTimeout(reconnect, 2500); return; }
+  if (current !== id) return;
+  const c = state.chats.find(x => x.id === id);
+  if (!c || c.status === 'stopped') return setLink('ended');
+  if (link.tries++ >= 4) return setLink('stuck');
+  loadFrame(termUrl());
+}
+// ttyd reports in a plain box of its own; hide that and show the message in our style
+function watchLink(win, onLost) {
+  const hide = async () => {
+    for (let i = 0; i < 100 && !win.term?.element; i++) await new Promise(r => setTimeout(r, 50));
+    const root = win.term?.element;
+    if (!root) return onLost();
+    const check = () => root.querySelectorAll(':scope > div:not([class])').forEach(box => {
+      box.style.setProperty('display', 'none', 'important');
+      if (box.textContent.startsWith('Press')) onLost(); else if (box.textContent === '✂') toast(t('copied'), 1200);
+    });
+    new win.MutationObserver(check).observe(root, { childList: true }); check();
+  };
+  hide();
 }
 const termUrl = () => `term/?arg=${current}&fontSize=${(state?.font || 13) + (desktop.matches ? 1 : 0)}`;
 function route() {
   const id = location.hash.slice(1);
   if (/^[0-9a-f]{8}$/.test(id)) {
     show('term');
-    if (current !== id) { current = id; loadFrame(termUrl()); }
-  } else { current = null; loadFrame('about:blank'); show('home'); }
+    if (current !== id) { current = id; link.tries = 0; setLink(''); loadFrame(termUrl()); }
+  } else { current = null; setLink(''); loadFrame('about:blank'); show('home'); }
   if (state) render();
 }
 const setRemote = act(async c => {
@@ -139,7 +193,7 @@ const setRemote = act(async c => {
   await refresh();
 });
 function loadFrame(url) { $('frame').classList.remove('ready'); $('frame').src = url; }
-function reloadFrame() { if (current) { loadFrame('about:blank'); setTimeout(() => { if (current) loadFrame(termUrl()); }, 400); } }
+function reloadFrame() { if (current) { setLink(''); loadFrame('about:blank'); setTimeout(() => { if (current) loadFrame(termUrl()); }, 400); } }
 const menu = act(async id => {
   const c = state.chats.find(x => x.id === id); if (!c) return;
   const items = [], fns = [];
@@ -293,7 +347,7 @@ async function plainInput(win) {
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 $('frame').onload = () => {
   const doc = $('frame').contentDocument, id = current; let y = null;
-  if (!doc) return $('frame').classList.add('ready'); // a sign-in page of another host
+  if (!doc) { if (current) link.timer = setTimeout(reconnect, link.down ? 2500 : 0); return; } // offline, or a sign-in page: the API call notices
   if (!current || doc.URL === 'about:blank') return;
   doc.documentElement.style.colorScheme = 'dark'; // dark scroll bar next to the terminal
   completeLinks($('frame').contentWindow, current);
@@ -301,7 +355,14 @@ $('frame').onload = () => {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   // without the font the system font stays; a slow connection must not hide the terminal for long
   Promise.race([useFont($('frame').contentWindow).catch(() => {}).then(() => wait(150)), wait(3000)])
-    .then(() => { if (current === id) $('frame').classList.add('ready'); });
+    .then(() => {
+      if (current !== id || $('frame').contentWindow.document !== doc) return;
+      up = true;
+      if (gone) return reconnect();
+      $('frame').classList.add('ready'); setLink(''); setTimeout(() => { if (!gone) link.tries = 0; }, 10000);
+    });
+  let up = false, gone = false;
+  watchLink($('frame').contentWindow, () => { if (!gone && $('frame').contentDocument === doc) { gone = true; if (up) reconnect(); } });
   if (matchMedia('(pointer: fine)').matches) $('frame').contentWindow.focus();
   // the terminal would send Ctrl+V as a control character; keep it away so that the browser pastes
   doc.addEventListener('keydown', e => { if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') e.stopImmediatePropagation(); }, true);
@@ -315,8 +376,9 @@ $('frame').onload = () => {
   }, { capture: true, passive: false });
 };
 addEventListener('hashchange', route);
-const tick = act(refresh);
+const tick = act(async () => { if (!link.down) await refresh(); }); // while disconnected, reconnect() asks
 refresh().then(route, e => { if (e.message) toast(e.message); });
 setInterval(() => { if (!document.hidden && $('login').hidden) tick(); }, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && link.down === 'try') reconnect(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && $('login').hidden) tick(); });
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(''); });
