@@ -174,8 +174,25 @@ class Deck:
         res = {}
         for line in out.splitlines():
             name, dead, activity, title = (line.split("\t", 3) + ["", "", ""])[:4]
+            # tmux sometimes misses the exit status and keeps a cleanly ended session as dead, so use our own record
+            if dead == "1" and self.exit_code(name[2:]) == "0":
+                self.tmux("kill-session", "-t", "=" + name, check=False)
+                continue
             res[name] = {"dead": dead == "1", "activity": int(activity or 0), "title": title}
         return res
+
+    def exit_code(self, cid):
+        try:
+            with open(os.path.join(self.sessions, cid + ".exit")) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def forget_exit(self, cid):
+        try:
+            os.remove(os.path.join(self.sessions, cid + ".exit"))
+        except OSError:
+            pass
 
     def is_live(self, cid):
         pane = self.panes().get("c-" + cid)
@@ -230,9 +247,11 @@ class Deck:
         self.tmux("kill-session", "-t", "=c-" + c["id"], check=False)
         if not os.path.isdir(c["cwd"]):
             raise UserError("dir_missing", 409, c["cwd"])
-        # tmux runs a multi-argument command directly, without a shell
+        self.forget_exit(c["id"])
+        # tmux runs a multi-argument command directly; the constant sh wrapper only records the exit code
+        wrapper = ["sh", "-c", '"$@"; code=$?; echo $code > "$0"; exit $code', os.path.join(self.sessions, c["id"] + ".exit")]
         self.tmux("new-session", "-d", "-s", "c-" + c["id"], "-x", "100", "-y", "32", "-c", c["cwd"],
-                  "-e", "CLAUDEBOX_CHAT_ID=" + c["id"], "-e", "CLAUDEBOX_SESSIONS_DIR=" + self.sessions, "--", *self.command(c))
+                  "-e", "CLAUDEBOX_CHAT_ID=" + c["id"], "-e", "CLAUDEBOX_SESSIONS_DIR=" + self.sessions, "--", *wrapper, *self.command(c))
         c["wanted"] = True
 
     def create(self, body):
@@ -339,6 +358,7 @@ class Deck:
                     kept = c["cwd"]
             del self.chats[cid]
             self.save()
+            self.forget_exit(cid)
             try:
                 os.remove(os.path.join(self.sessions, cid))
             except OSError:
