@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,8 @@ ESCAPE_RE = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b\[[0-9;:?]*[ -/]*
 LINK_RE = re.compile(r"https?://[^\s<>\"'`│]+")
 MAX_BODY = 256 * 1024
 COOKIE = "claudebox"
+SIGN_OFF = 6  # seconds; containers get 10 by default to stop
+TAKEN, RETRY_FOR = "69", 300  # exit code of Remote Control while its predecessor still counts as connected
 CTYPES = {".woff2": "font/woff2", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
           ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json"}
 
@@ -132,6 +135,7 @@ class Deck:
     def __init__(self, cfg):
         self.cfg = cfg
         self.lock = threading.RLock()
+        self.taken = {}  # Remote Control servers that wait for their predecessor to time out
         self.sessions = os.path.join(cfg.state, "sessions")
         for d in (cfg.projects, cfg.state, self.sessions):
             os.makedirs(d, exist_ok=True)
@@ -211,6 +215,8 @@ class Deck:
             for c in self.chats.values():
                 p = panes.get("c-" + c["id"])
                 status = "stopped" if not p else "failed" if p["dead"] else "running"
+                if status == "failed" and self.reconnecting(c):
+                    status = "starting"
                 if status == "running" and c["kind"] == "server":  # asks once before Remote Control starts
                     screen = self.tmux("capture-pane", "-p", "-J", "-t", "=c-%s:" % c["id"], check=False)
                     if screen.rstrip().endswith("(y/n)"):
@@ -251,7 +257,22 @@ class Deck:
             cmd += ["--remote-control", c["name"]]
         return cmd
 
+    def end_servers(self, chats):
+        """Ctrl+C lets Remote Control sign off. Without that the folder counts as taken for some minutes."""
+        left = [c["id"] for c in chats if c["kind"] == "server" and self.is_live(c["id"])]
+        for cid in left:
+            self.tmux("send-keys", "-t", "=c-%s:" % cid, "C-c", check=False)
+        end = time.monotonic() + SIGN_OFF
+        while left and time.monotonic() < end:
+            time.sleep(0.2)
+            left = [cid for cid in left if self.is_live(cid)]
+
+    def reconnecting(self, c):
+        return (c["kind"] == "server" and c.get("wanted") and self.exit_code(c["id"]) == TAKEN
+                and time.monotonic() - self.taken.get(c["id"], time.monotonic()) < RETRY_FOR)
+
     def launch(self, c):
+        self.end_servers([c])
         self.tmux("kill-session", "-t", "=c-" + c["id"], check=False)
         if not os.path.isdir(c["cwd"]):
             raise UserError("dir_missing", 409, c["cwd"])
@@ -322,13 +343,16 @@ class Deck:
     def stop(self, cid):
         with self.lock:
             c = self.chat(cid)
+            self.end_servers([c])
             self.tmux("kill-session", "-t", "=c-" + cid, check=False)
             c["wanted"], c["stopped"] = False, int(time.time())
+            self.taken.pop(cid, None)
             self.save()
             return {}
 
     def restart(self, cid):
         with self.lock:
+            self.taken.pop(cid, None)
             self.launch(self.chat(cid))
             self.save()
             return {}
@@ -448,6 +472,15 @@ class Deck:
                 except (UserError, OSError, subprocess.SubprocessError) as e:
                     log.warning("could not restore %s: %s", c["id"], getattr(e, "detail", "") or e)
 
+    def reconnect(self, panes):
+        for c in self.chats.values():
+            pane = panes.get("c-" + c["id"])
+            if pane and pane["dead"] and self.reconnecting(c):
+                self.taken.setdefault(c["id"], time.monotonic())
+                self.launch(c)
+            elif pane and not pane["dead"] and time.monotonic() - self.taken.get(c["id"], time.monotonic()) > RETRY_FOR:
+                self.taken.pop(c["id"])
+
     def watch(self):
         """A session that ended by itself (user typed /exit) must not come back after a restart."""
         while True:
@@ -458,6 +491,7 @@ class Deck:
                     for c in self.chats.values():
                         if c.get("wanted") and "c-" + c["id"] not in panes:
                             c["wanted"], c["stopped"], dirty = False, int(time.time()), True
+                    self.reconnect(panes)
                     if dirty:
                         self.save()
             except Exception:
@@ -624,6 +658,12 @@ def main():
     for name in ("CLAUDEBOX_PASSWORD", "CLAUDEBOX_PROXY_SECRET"):  # sessions inherit this environment
         os.environ.pop(name, None)
     deck.restore()
+
+    def shutdown(*_):
+        deck.lock.acquire(timeout=2)  # and keep it: the sessions stay marked as wanted for the next start
+        deck.end_servers(deck.chats.values())
+        os._exit(0)
+    signal.signal(signal.SIGTERM, shutdown)
     threading.Thread(target=deck.watch, daemon=True).start()
     log.info("listening on %s:%d, auth=%s", deck.cfg.host, deck.cfg.port, deck.cfg.auth)
     server.serve_forever()

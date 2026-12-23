@@ -70,7 +70,8 @@ body:not([data-view=home]) #home, body:not([data-view=term]) #term, #placeholder
 #term { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #term header { gap: 2px; min-height: 52px; padding: 0 4px; border-bottom: 1px solid var(--line); } #termStatus { display: flex; } #term header strong { flex: 1; min-width: 0; padding: 0 9px; line-height: 1.25; } #term header strong > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #term header small { font-size: .8rem; font-weight: 400; }
-#frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--term); }
+/* the terminal builds up in several steps (white page, font, size); show it only when it is done */
+#screen { flex: 1; min-height: 0; background: var(--term); } #frame { display: block; width: 100%; height: 100%; border: 0; opacity: 0; } #frame.ready { opacity: 1; }
 #keys { display: flex; gap: 5px; padding: 8px 8px 6px; overflow-x: auto; border-top: 1px solid var(--line); } #keys button { flex: 1 0 auto; min-width: 34px; padding: 0 5px; font-size: .875rem; border-radius: 10px; }
 #keys button:active, #menuItems button:active { background: var(--tint); }
 #composer { display: flex; gap: 8px; padding: 0 8px 8px; align-items: flex-end; } #composer textarea { flex: 1; resize: none; max-height: 30vh; } #composer button { min-height: 48px; min-width: 48px; padding: 0; }

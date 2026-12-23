@@ -6,7 +6,7 @@ const TEXT = {
     project: 'Project', name: 'Name', optional: 'Optional', mode: 'Permissions', remote: 'Remote Control', remoteHint: 'Shows the chat in the Claude app and on claude.ai/code',
     worktree: 'Own working copy', worktreeHint: 'Git worktree with its own branch, so parallel chats do not collide', cancel: 'Cancel', start: 'Start',
     repo: 'Repository', repoPh: 'owner/repo or URL, empty for a new project', folder: 'Folder name', folderPh: 'Taken from the repository', add: 'Add',
-    running: 'Running', waiting: 'Confirm now', stopped: 'Stopped', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app',
+    running: 'Running', waiting: 'Confirm now', starting: 'Connecting …', stopped: 'Stopped', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app',
     server: 'Accepts new chats from the Claude app', shell: 'Terminal', restart: 'Restart', restartQ: 'Restart this chat? The history stays, a running step is cancelled.',
     resume: 'Resume', stop: 'Stop', remove: 'Remove from list', removeQ: 'Remove this chat from the list? The branch and the Claude history stay.', rename: 'Rename',
     remoteOn: 'Turn on Remote Control', remoteOff: 'Turn off Remote Control', remoteOffQ: 'Turning it off restarts the chat. The history stays, a running step is cancelled.',
@@ -21,7 +21,7 @@ const TEXT = {
     project: 'Projekt', name: 'Name', optional: 'Optional', mode: 'Rechte', remote: 'Remote Control', remoteHint: 'Zeigt den Chat in der Claude-App und auf claude.ai/code',
     worktree: 'Eigene Arbeitskopie', worktreeHint: 'Git-Worktree mit eigenem Branch, damit sich parallele Chats nicht stören', cancel: 'Abbrechen', start: 'Starten',
     repo: 'Repository', repoPh: 'owner/repo oder URL, leer für ein neues Projekt', folder: 'Ordnername', folderPh: 'Wird vom Repository übernommen', add: 'Hinzufügen',
-    running: 'Läuft', waiting: 'Noch bestätigen', stopped: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar',
+    running: 'Läuft', waiting: 'Noch bestätigen', starting: 'Verbindet …', stopped: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar',
     server: 'Nimmt neue Chats aus der Claude-App an', shell: 'Terminal', restart: 'Neu starten', restartQ: 'Chat neu starten? Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
     resume: 'Fortsetzen', stop: 'Beenden', remove: 'Aus der Liste entfernen', removeQ: 'Chat aus der Liste entfernen? Branch und Claude-Verlauf bleiben erhalten.', rename: 'Umbenennen',
     remoteOn: 'Remote Control einschalten', remoteOff: 'Remote Control ausschalten', remoteOffQ: 'Beim Ausschalten startet der Chat neu. Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
@@ -49,7 +49,7 @@ function icon(name, cls = '') {
   return svg;
 }
 // the shape tells the state, not only the color; the text next to it says it too
-const statusIcon = s => icon(s === 'waiting' ? 'running' : s, 'status s-' + (s === 'waiting' ? 'running' : s));
+const statusIcon = s => { if (['waiting', 'starting'].includes(s)) s = 'running'; return icon(s, 'status s-' + s); };
 function toast(msg, ms = 5000) {
   clearTimeout(toastTimer); $('toast').textContent = msg; $('toast').hidden = false;
   if (ms) toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
@@ -97,7 +97,7 @@ function render() {
     return el('li', { className: c.id === current ? 'current' : '' }, open, el('button', { className: 'quiet icon', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }, icon('more')));
   }));
   $('projects').replaceChildren(...state.projects.map(p => {
-    const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = ['running', 'waiting'].includes(srv?.status);
+    const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = ['running', 'waiting', 'starting'].includes(srv?.status);
     const box = el('input', { type: 'checkbox', checked: on, onchange: act(async () => {
       box.disabled = true;
       try {
@@ -106,7 +106,7 @@ function render() {
     }) });
     const failed = srv?.status === 'failed';
     const li = el('li', {}, el('label', { className: 'switch' }, el('span', {}, el('b', { textContent: p.name }),
-      el('small', { className: failed ? 's-failed' : '', textContent: t(failed ? 'failed' : 'fromApp') })), box));
+      el('small', { className: failed ? 's-failed' : '', textContent: t(failed || srv?.status === 'starting' ? srv.status : 'fromApp') })), box));
     if (failed) li.prepend(statusIcon('failed'));
     const waiting = srv?.status === 'waiting';
     if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet ' + (waiting ? 'confirm' : 'icon'), ariaLabel: t(waiting ? 'waiting' : 'shell') + ': ' + p.name, onclick: () => openChat(srv) }, ...(waiting ? [t('waiting')] : []), icon('next')));
@@ -128,8 +128,8 @@ function route() {
   const id = location.hash.slice(1);
   if (/^[0-9a-f]{8}$/.test(id)) {
     show('term');
-    if (current !== id) { current = id; $('frame').src = termUrl(); }
-  } else { current = null; $('frame').src = 'about:blank'; show('home'); }
+    if (current !== id) { current = id; loadFrame(termUrl()); }
+  } else { current = null; loadFrame('about:blank'); show('home'); }
   if (state) render();
 }
 const setRemote = act(async c => {
@@ -138,7 +138,8 @@ const setRemote = act(async c => {
   if (!c.remote && c.status === 'running') toast(t('remoteSent')); else reloadFrame();
   await refresh();
 });
-function reloadFrame() { if (current) { const f = $('frame'); f.src = 'about:blank'; setTimeout(() => { f.src = termUrl(); }, 400); } }
+function loadFrame(url) { $('frame').classList.remove('ready'); $('frame').src = url; }
+function reloadFrame() { if (current) { loadFrame('about:blank'); setTimeout(() => { if (current) loadFrame(termUrl()); }, 400); } }
 const menu = act(async id => {
   const c = state.chats.find(x => x.id === id); if (!c) return;
   const items = [], fns = [];
@@ -256,11 +257,15 @@ async function useFont(win) {
 }
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 $('frame').onload = () => {
-  const doc = $('frame').contentDocument; let y = null;
-  if (!doc || !current) return;
+  const doc = $('frame').contentDocument, id = current; let y = null;
+  if (!doc) return $('frame').classList.add('ready'); // a sign-in page of another host
+  if (!current || doc.URL === 'about:blank') return;
   doc.documentElement.style.colorScheme = 'dark'; // dark scroll bar next to the terminal
   completeLinks($('frame').contentWindow, current);
-  useFont($('frame').contentWindow).catch(() => {}); // without it the system font stays
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  // without the font the system font stays; a slow connection must not hide the terminal for long
+  Promise.race([useFont($('frame').contentWindow).catch(() => {}).then(() => wait(150)), wait(3000)])
+    .then(() => { if (current === id) $('frame').classList.add('ready'); });
   if (matchMedia('(pointer: fine)').matches) $('frame').contentWindow.focus();
   // the terminal would send Ctrl+V as a control character; keep it away so that the browser pastes
   doc.addEventListener('keydown', e => { if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') e.stopImmediatePropagation(); }, true);

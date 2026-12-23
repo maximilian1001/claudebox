@@ -9,6 +9,10 @@ for a in "$@"; do
   fi
   prev=$a
 done
+if [ "$1" = remote-control ]; then
+  [ -e "$FAKE_LOG.taken" ] && exit 69
+  trap 'echo SIGNED-OFF >> "$FAKE_LOG"; exit 0' INT
+fi
 echo READY
 [ "$1" = remote-control ] && printf 'Enable Remote Control? (y/n) '
 while IFS= read -r line; do

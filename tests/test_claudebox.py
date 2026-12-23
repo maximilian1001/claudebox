@@ -22,7 +22,7 @@ class Base(unittest.TestCase):
     auth = {"CLAUDEBOX_AUTH": "proxy", "CLAUDEBOX_PROXY_SECRET": SECRET}
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # a session may still write while it ends
         home = self.tmp.name
         hook = os.path.join(HERE, "..", "image", "session-hook.py")
         self.log = os.path.join(home, "fake.log")
@@ -166,6 +166,27 @@ class Chats(Base):
         self.wait(lambda: status() == "waiting")
         self.post("/api/chats/%s/text" % a, {"text": "y", "enter": True})
         self.wait(lambda: status() == "running")
+
+    def test_server_signs_off(self):
+        self.git_project()
+        a = self.chat(kind="server", project="demo", name="demo")
+        self.wait(lambda: "(y/n)" in self.screen(a))
+        self.post("/api/chats/%s/stop" % a)
+        self.assertIn("SIGNED-OFF", self.calls())
+
+    def test_server_reconnects_when_taken(self):
+        self.git_project()
+        taken = os.environ["FAKE_LOG"] + ".taken"
+        open(taken, "w").close()
+        a = self.post("/api/chats", {"kind": "server", "project": "demo"})["id"]
+        status = lambda: next(c["status"] for c in self.deck.state()["chats"] if c["id"] == a)
+        self.wait(lambda: status() == "starting")
+        self.deck.reconnect(self.deck.panes())
+        self.wait(lambda: status() == "starting")
+        os.remove(taken)
+        self.deck.reconnect(self.deck.panes())
+        self.wait(lambda: status() == "waiting")
+        self.assertEqual(len(self.calls()), 3)
 
     def test_shell(self):
         a = self.chat(kind="shell", name="sh")
