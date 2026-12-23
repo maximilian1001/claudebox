@@ -1,19 +1,78 @@
+<div align="center">
+
+<img src="docs/logo.svg" alt="" width="88">
+
 # claudebox
 
-Run several [Claude Code](https://code.claude.com/docs) sessions in one container and use them from a phone or any browser.
+**Claude Code on your own server, in your pocket.**<br>
+Run as many sessions in parallel as you like and pick them up from your phone or any browser.
 
-- Start parallel chats with one tap. Closing the browser does not stop them.
-- Full terminal, plus a message box and a key bar (Esc, Tab, arrows, Ctrl+C) for phones
-- Copy view with selectable text and complete links, even when the terminal breaks them
-- [Remote Control](https://code.claude.com/docs/en/remote-control) per chat, or per project so that you can start new chats from the Claude app
-- Optional Git worktree per chat, so parallel chats do not collide
-- Chats are resumed after a container restart
-- Works on phones and as a two-column view on desktop screens
-- Optional Docker for the sessions, through a separate Docker-in-Docker container
-- Tools included: git, gh, the Docker CLI with Buildx and Compose, Python with uv and ruff, Node.js, Go, build tools, ripgrep, jq, yq, shellcheck, ImageMagick, PDF tools, clients for SQLite, PostgreSQL, MariaDB and Redis, and more
-- A headless Chromium with Playwright, for example `playwright screenshot --full-page https://example.com page.png`
+[![build](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 
-claudebox is an independent project, not affiliated with or endorsed by Anthropic. Claude Code is not part of the image. It is downloaded from Anthropic on first start.
+[Quick start](#quick-start) · [What you can do](#what-you-can-do-with-it) · [How it works](#how-it-works) · [Security](#security) · [Settings](#settings)
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.webp"><img src="docs/hero-light.webp" alt="claudebox in a desktop browser with a chat open, and the chat list on a phone" width="100%"></picture>
+
+</div>
+
+## What is this?
+
+[Claude Code](https://code.claude.com/docs) is a coding agent for the terminal. On a laptop it stops when you close the lid, and typing in a terminal on a phone is no fun.
+
+claudebox puts it into a container on a machine that is always on, with a web page made for thumbs as well as for keyboards. Start a task at your desk, check on it on the train, approve the next step from the sofa. The sessions keep running, whether a browser is open or not.
+
+## What you can do with it
+
+<table>
+<tr>
+<td width="33%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/new-dark.webp"><img src="docs/new-light.webp" alt="Dialog for a new chat with project, name, permissions, Remote Control and own working copy" width="270"></picture></td>
+<td width="33%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/chat-dark.webp"><img src="docs/chat-light.webp" alt="A chat on a phone with key bar and message box" width="270"></picture></td>
+<td width="33%" align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/copy-dark.webp"><img src="docs/copy-light.webp" alt="Copy view with the complete link and selectable text" width="270"></picture></td>
+</tr>
+<tr>
+<td valign="top"><b>Start chats in parallel</b><br>One tap for a new chat. Give it its own Git worktree and branch, so that chats in the same project do not get in each other's way.</td>
+<td valign="top"><b>Work from your phone</b><br>The real terminal, plus a message box with autocorrect and the keys a phone lacks: Esc, Tab, arrows, Ctrl+C.</td>
+<td valign="top"><b>Get things out</b><br>Text you can really select, and links in one piece, even when the terminal breaks them over two lines.</td>
+</tr>
+</table>
+
+- 📱 **Claude app, too.** With [Remote Control](https://code.claude.com/docs/en/remote-control), chats show up in the Claude app and on claude.ai/code. Flip the switch of a project to start new chats for it right from the app.
+- 🔁 **Survives restarts.** After a restart of the container, chats come back with their history. If the connection drops, the page reconnects by itself.
+- 🐳 **Docker inside.** Sessions can build and run containers in a separate Docker-in-Docker container, without access to the Docker of your host.
+- 👀 **Claude can see its work.** Headless Chromium with Playwright is on board, so it can open the page it just built and take a screenshot.
+- 🖥️ **At home on the desktop.** Two columns on large screens, light and dark, and states you can tell apart without relying on color.
+- 🔒 **Yours.** Your server, your files, your sign-in. Use the built-in password or your own single sign-on in front.
+
+<details>
+<summary><b>Tools in the image</b></summary>
+
+| | |
+|---|---|
+| Languages | Python with uv and ruff, Node.js, Go, C/C++ build tools |
+| Git and containers | git, git-lfs, gh, Docker CLI with Buildx and Compose |
+| Search and data | ripgrep, fd, jq, yq, SQLite, clients for PostgreSQL, MariaDB and Redis |
+| Web and documents | Chromium with Playwright (`playwright screenshot --full-page https://example.com page.png`), ImageMagick, PDF tools |
+| Shell and network | shellcheck, shfmt, tmux, ssh, rsync, curl, dig, socat, strace, htop and more |
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart LR
+  phone["📱 Phone"] & desktop["🖥️ Desktop"] -->|HTTPS| proxy["Your reverse proxy"]
+  proxy --> web
+  subgraph box["claudebox container"]
+    web["Web page"] --> tmux["tmux<br>one session per chat"]
+    tmux --> c1["claude"] & c2["claude"] & c3["claude"]
+  end
+  c1 & c2 & c3 --> home[("Home volume<br>projects, logins, history")]
+  c1 & c2 & c3 -.->|optional| dind["Docker-in-Docker container"]
+  app["Claude app"] <-.->|Remote Control| claude["Anthropic"]
+  box -.->|outgoing connection| claude
+```
+
+Every chat is a normal Claude Code process in its own tmux session. The page only connects to it, so closing the browser changes nothing. No database and no build step: a small Python server from the standard library, [ttyd](https://github.com/tsl0922/ttyd) and [Caddy](https://caddyserver.com).
 
 ## Quick start
 
@@ -27,11 +86,21 @@ docker run -d --name claudebox -p 127.0.0.1:8080:8080 -v claudebox-home:/home/de
 2. Start a chat. Claude Code asks you to sign in once. Choose the Claude account with subscription: Remote Control does not work with a Console account (API billing).
 3. For private repositories, open a plain terminal and run `gh auth login`, then `gh auth setup-git`.
 
-More setups are in [`examples/`](examples).
+### More setups
+
+| Example | For |
+|---|---|
+| [`compose.yml`](examples/compose.yml) | Docker Compose with the built-in password |
+| [`compose-docker.yml`](examples/compose-docker.yml) | The same, with Docker for the sessions |
+| [`traefik-forward-auth.yml`](examples/traefik-forward-auth.yml) | Behind Traefik with your own single sign-on |
+| [`swarm-docker.yml`](examples/swarm-docker.yml) | Docker Swarm, with Docker for the sessions |
 
 ## Security
 
-Whoever can open claudebox has a shell with everything the container can reach. Use HTTPS, and put your own sign-in in front if it is reachable from the internet. The Claude and GitHub logins are stored in the home volume, so treat it and its backups as secret.
+> [!IMPORTANT]
+> Whoever can open claudebox has a shell with everything the container can reach.
+
+Use HTTPS, and put your own sign-in in front if it is reachable from the internet. The Claude and GitHub logins are stored in the home volume, so treat it and its backups as secret.
 
 | `CLAUDEBOX_AUTH` | Meaning |
 |---|---|
@@ -79,6 +148,12 @@ The image contains the Docker CLI, not a daemon. The daemon runs in a second con
 
 `python3 -m unittest discover tests` needs Linux with tmux and git. A fake `claude` is used, so no account is needed.
 
+The pictures on this page show made-up projects and a scripted session, not real output of Claude Code. After a change of the design, `tools/screenshots/run.sh` makes them again.
+
 ## Third-party
 
 The terminal uses JetBrains Mono, patched by [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) 3.5.1, under the SIL Open Font License (`app/static/jetbrains-mono-nerd-OFL.txt`). Symbols it lacks come from Google's Noto fonts, under the same license (`app/static/claudebox-symbols-OFL.txt`); `tools/build-symbols.py` builds that font.
+
+---
+
+claudebox is an independent project, not affiliated with or endorsed by Anthropic. Claude Code is not part of the image. It is downloaded from Anthropic on first start.

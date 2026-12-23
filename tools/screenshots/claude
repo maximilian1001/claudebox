@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Stands in for Claude Code in the README screenshots: prints a made-up session and waits. No account, no network."""
+import os, shutil, signal, sys, textwrap
+
+C = {"o": "\033[38;2;235;154;120m", "g": "\033[38;2;126;200;150m", "r": "\033[38;2;255;140;130m", "d": "\033[38;2;150;145;140m",
+     "b": "\033[1m", "u": "\033[48;2;55;51;48m", "x": "\033[0m"}
+CHATS = {
+    "dark-mode": [
+        ("user", "Add a dark mode with a switch in the header. Follow the system setting by default."),
+        ("say", "I'll look at how the colors are set up first."),
+        ("tool", "Search", "\"#fff|#222\" in src/", "14 matches in 5 files"),
+        ("say", "The colors are hard-coded. I'm moving them to variables, then the switch only has to change one attribute."),
+        ("tool", "Edit", "src/theme.css", "12 lines added, 3 removed"),
+        ("diff", "-", "body { background: #fff; color: #222; }"),
+        ("diff", "+", "body { background: var(--bg); color: var(--text); }"),
+        ("diff", "+", "[data-theme=dark] { --bg: #1b1a19; --text: #f5f4f3; }"),
+        ("tool", "Bash", "npm test", "48 passed"),
+        ("tool", "Bash", "gh pr create --fill", "https://github.com/example/webshop/pull/42"),
+        ("say", "Done. The shop follows the system setting, and the switch in the header overrides it. All 48 tests pass, and the pull request is open."),
+    ],
+    "login": [
+        ("user", "The login test fails now and then. Find out why."),
+        ("tool", "Bash", "npm test -- login --repeat 50", "3 of 50 failed"),
+        ("say", "It checks the page before the session cookie is set. I'm making it wait for the answer of the server instead of a fixed time."),
+        ("tool", "Edit", "tests/login.test.js", "2 lines added, 1 removed"),
+        ("tool", "Bash", "npm test -- login --repeat 200", "200 passed"),
+        ("say", "Fixed: 200 runs without a failure."),
+    ],
+    "weather-api": [
+        ("user", "The CSV import takes minutes. Make it faster."),
+        ("tool", "Bash", "python -m cProfile import.py", "91 % of the time in insert_row()"),
+        ("say", "Every row is its own transaction. I'm writing them in batches of 1,000."),
+        ("tool", "Edit", "importer/db.py", "9 lines added, 6 removed"),
+        ("say", "The sample file now imports in 4 seconds instead of 3 minutes."),
+    ],
+}
+
+
+def draw(*_):
+    full = shutil.get_terminal_size().columns
+    w = min(full, 92)
+    out = []
+
+    def block(first, rest, text, style="", end=""):
+        for i, line in enumerate(textwrap.wrap(text, max(20, w - len(rest) - 1), break_on_hyphens=False)):
+            out.append((first if i == 0 else rest) + style + line + end)
+
+    chat = next((v for k, v in CHATS.items() if k in os.getcwd()), CHATS["weather-api"])
+    for kind, *a in chat:
+        if kind == "user":
+            for line in textwrap.wrap(a[0], w - 4):
+                out.append(C["u"] + " > " + line.ljust(w - 4) + " " + C["x"])
+        elif kind == "say":
+            out.append("")
+            block("● ", "  ", a[0])
+        elif kind == "tool":
+            out.append("")
+            out.append(C["g"] + "● " + C["x"] + C["b"] + a[0] + C["x"] + "(" + a[1] + ")")
+            out.append(C["d"] + "  └ " + C["x"] + a[2])
+        else:
+            block("    " + a[0] + " ", "      ", a[1], C["g" if a[0] == "+" else "r"], C["x"])
+    out += ["", C["d"] + "─" * full + C["x"], C["o"] + "> " + C["x"], C["d"] + "─" * full + C["x"], C["o"] + "  auto mode on" + C["x"]]
+    sys.stdout.write("\033[H\033[2J\033[3J" + "\r\n".join(out) + "\033[2A\r\033[2C")
+    sys.stdout.flush()
+
+
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+if sys.argv[1:2] == ["remote-control"]:
+    print("Ready. Capacity: 0/8")
+else:
+    signal.signal(signal.SIGWINCH, draw)
+    draw()
+while True:
+    signal.pause()
