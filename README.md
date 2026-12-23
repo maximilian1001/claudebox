@@ -63,13 +63,12 @@ flowchart LR
   phone["📱 Phone"] & desktop["🖥️ Desktop"] -->|HTTPS| proxy["Your reverse proxy"]
   proxy --> web
   subgraph box["claudebox container"]
-    web["Web page"] --> tmux["tmux<br>one session per chat"]
-    tmux --> c1["claude"] & c2["claude"] & c3["claude"]
+    web["Web page"] --> tmux["tmux<br>one session per chat"] --> claude["Claude Code<br>chat 1, chat 2, chat 3 …"]
   end
-  c1 & c2 & c3 --> home[("Home volume<br>projects, logins, history")]
-  c1 & c2 & c3 -.->|optional| dind["Docker-in-Docker container"]
-  app["Claude app"] <-.->|Remote Control| claude["Anthropic"]
-  box -.->|outgoing connection| claude
+  claude --> home[("Home volume<br>projects, logins, history")]
+  claude -.->|optional| dind["Docker-in-Docker<br>container"]
+  claude --> api["Anthropic"]
+  api <-->|Remote Control| app["📱 Claude app"]
 ```
 
 Every chat is a normal Claude Code process in its own tmux session. The page only connects to it, so closing the browser changes nothing. No database and no build step: a small Python server from the standard library, [ttyd](https://github.com/tsl0922/ttyd) and [Caddy](https://caddyserver.com).
