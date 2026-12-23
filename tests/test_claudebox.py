@@ -168,6 +168,25 @@ class Chats(Base):
             send()
             self.wait(lambda: "GOT:x%d" % i in self.screen(a))
 
+    def test_text_and_links(self):
+        full = "https://example.com/login?code=" + "a1B2" * 40
+        a = self.chat(kind="shell", name="sh")
+        script = os.path.join(self.tmp.name, "out.py")
+        with open(script, "w") as f:  # hard line breaks like Claude Code; the first link also as a hidden terminal link
+            f.write("import os\nw = os.get_terminal_size().columns\nu = %r\n"
+                    "p = lambda s: [s[i:i + w] for i in range(0, len(s), w)]\n"
+                    "print('\\n'.join('\\x1b]8;;' + u + '\\x1b\\\\' + x + '\\x1b]8;;\\x1b\\\\' for x in p(u)))\n"
+                    "print('\\n'.join(p(u.replace('login', 'plain'))))\nprint('\\x1b[31mred\\x1b[0m (see https://example.org/x).')\nprint('DONE')\n" % full)
+        self.post("/api/chats/%s/text" % a, {"text": "clear; python3 " + script, "enter": True})
+        self.wait(lambda: "\nDONE" in self.screen(a))
+        status, r = self.req("GET", "/api/chats/%s/text" % a)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(r["links"]), {full, full.replace("login", "plain"), "https://example.org/x"})
+        self.assertIn("red (see", r["text"])
+        self.assertNotIn("\x1b", r["text"])
+        self.assertEqual(self.req("GET", "/api/chats/%s/text" % a, X_Proxy_Secret=None)[0], 403)
+        self.assertEqual(self.req("GET", "/api/chats/deadbeef/text")[0], 404)
+
     def test_bad_input(self):
         a = self.chat(name="a")
         for path, body, want in [

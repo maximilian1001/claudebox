@@ -11,6 +11,7 @@ const TEXT = {
     resume: 'Resume', stop: 'Stop', remove: 'Remove from list', removeQ: 'Remove this chat from the list? The branch and the Claude history stay.', rename: 'Rename',
     remoteOn: 'Turn on Remote Control', remoteOff: 'Turn off Remote Control', remoteOffQ: 'Turning it off restarts the chat. The history stays, a running step is cancelled.',
     remoteSent: 'Sent /remote-control to the chat', kept: 'Working copy has changes and was kept: ', cloning: 'Adding project…', noClaude: 'Claude Code is not installed. Check the container log.', offline: 'No connection to the server',
+    copy: 'Copy', copyTitle: 'Links and text', copyAll: 'Copy all text', copied: 'Copied', copyFailed: 'Blocked, select by hand', close: 'Close',
     m_default: 'Ask before changes', m_acceptEdits: 'Edit files freely, ask for commands', m_plan: 'Plan only', m_auto: 'Auto', m_bypassPermissions: 'Never ask',
     e_bad_password: 'Wrong password', e_no_project: 'Project not found', e_bad_project: 'Invalid project name', e_bad_repo: 'Invalid repository', e_project_exists: 'A project with this name already exists',
     e_git_failed: 'Git failed', e_worktree_failed: 'Could not create the working copy. A new project needs a first commit', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
@@ -25,6 +26,7 @@ const TEXT = {
     resume: 'Fortsetzen', stop: 'Beenden', remove: 'Aus der Liste entfernen', removeQ: 'Chat aus der Liste entfernen? Branch und Claude-Verlauf bleiben erhalten.', rename: 'Umbenennen',
     remoteOn: 'Remote Control einschalten', remoteOff: 'Remote Control ausschalten', remoteOffQ: 'Beim Ausschalten startet der Chat neu. Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
     remoteSent: '/remote-control an den Chat gesendet', kept: 'Arbeitskopie enthält Änderungen und bleibt liegen: ', cloning: 'Projekt wird hinzugefügt …', noClaude: 'Claude Code ist nicht installiert. Sieh ins Container-Log.', offline: 'Keine Verbindung zum Server',
+    copy: 'Kopieren', copyTitle: 'Links und Text', copyAll: 'Ganzen Text kopieren', copied: 'Kopiert', copyFailed: 'Gesperrt, von Hand markieren', close: 'Schließen',
     m_default: 'Vor Änderungen fragen', m_acceptEdits: 'Dateien frei, Befehle fragen', m_plan: 'Nur planen', m_auto: 'Auto', m_bypassPermissions: 'Nie fragen',
     e_bad_password: 'Falsches Passwort', e_no_project: 'Projekt nicht gefunden', e_bad_project: 'Ungültiger Projektname', e_bad_repo: 'Ungültiges Repository', e_project_exists: 'Ein Projekt mit diesem Namen gibt es schon',
     e_git_failed: 'Git-Fehler', e_worktree_failed: 'Arbeitskopie ließ sich nicht anlegen. Ein neues Projekt braucht einen ersten Commit', e_not_git: 'Projekt ist kein Git-Repository', e_dir_missing: 'Ordner gibt es nicht mehr', e_timeout: 'Hat zu lange gedauert', e_: 'Das hat nicht geklappt' }
@@ -172,6 +174,24 @@ $('addProject').onclick = act(async () => {
   localStorage.setItem('project', r.name); $('toast').hidden = true; await refresh();
 });
 $('shell').onclick = act(async () => { const r = await api('chats', { kind: 'shell', name: t('shell') }); await refresh(); location.hash = r.id; });
+async function toClipboard(text, button, label) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { // no permission or no HTTPS: the older way
+    const box = el('textarea', { value: text, readOnly: true, className: 'offscreen' });
+    button.closest('dialog').append(box); box.focus(); box.setSelectionRange(0, text.length);
+    ok = document.execCommand('copy'); box.remove(); button.focus();
+  }
+  button.textContent = t(ok ? 'copied' : 'copyFailed');
+  setTimeout(() => { button.textContent = t(label); }, 2500);
+}
+$('copy').onclick = act(async () => {
+  const r = await api(`chats/${current}/text`);
+  $('copyText').textContent = r.text;
+  $('links').replaceChildren(...r.links.map(l => el('li', {}, el('a', { href: l, target: '_blank', rel: 'noopener noreferrer', textContent: l }),
+    el('button', { className: 'quiet', textContent: t('copy'), onclick: e => toClipboard(l, e.target, 'copy') }))));
+  $('copyDialog').showModal(); $('copyText').scrollTop = $('copyText').scrollHeight;
+});
+$('copyAll').onclick = () => toClipboard($('copyText').textContent, $('copyAll'), 'copyAll');
 $('back').onclick = () => { location.hash = ''; };
 $('termMenu').onclick = () => menu(current);
 $('termRemote').onclick = () => setRemote(state.chats.find(c => c.id === current));
@@ -189,11 +209,31 @@ $('composer').onsubmit = act(async e => {
   const text = $('text').value; $('text').value = ''; grow();
   try { await api(`chats/${current}/text`, { text, enter: true }); } catch (err) { $('text').value = text; grow(); throw err; }
 });
+// The terminal sees only the first line of a broken link: look up the full address before opening it
+function completeLinks(win, id) {
+  const open = win.open.bind(win);
+  win.open = first => {
+    const tab = open();
+    if (!tab) return null;
+    tab.opener = null;
+    const go = async url => {
+      let full = String(url);
+      try {
+        const { links } = await api(`chats/${id}/text`);
+        if (!links.includes(full)) full = links.find(l => l.startsWith(full)) ?? full;
+      } catch { /* open what the terminal found */ }
+      if (/^https?:/.test(full)) tab.location.href = full; else tab.close();
+    };
+    if (first) go(first);
+    return { set opener(_) {}, location: { set href(url) { go(url); } } };
+  };
+}
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 $('frame').onload = () => {
   const doc = $('frame').contentDocument; let y = null;
   if (!doc || !current) return;
   doc.documentElement.style.colorScheme = 'dark'; // dark scroll bar next to the terminal
+  completeLinks($('frame').contentWindow, current);
   if (matchMedia('(pointer: fine)').matches) $('frame').contentWindow.focus();
   doc.addEventListener('touchstart', e => { y = e.touches.length === 1 ? e.touches[0].clientY : null; }, { capture: true, passive: true });
   doc.addEventListener('touchmove', e => {

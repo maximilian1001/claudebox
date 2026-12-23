@@ -4,6 +4,7 @@ Run several [Claude Code](https://code.claude.com/docs) sessions in one containe
 
 - Start parallel chats with one tap. Closing the browser does not stop them.
 - Full terminal, plus a message box and a key bar (Esc, Tab, arrows, Ctrl+C) for phones
+- Copy view with selectable text and complete links, even when the terminal breaks them
 - [Remote Control](https://code.claude.com/docs/en/remote-control) per chat, or per project so that you can start new chats from the Claude app
 - Optional Git worktree per chat, so parallel chats do not collide
 - Chats are resumed after a container restart

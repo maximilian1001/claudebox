@@ -35,6 +35,7 @@
     <button id="back" class="quiet" data-tl="back">‹</button>
     <strong id="termName"></strong>
     <button id="termRemote" class="quiet"></button>
+    <button id="copy" class="quiet" data-t="copy"></button>
     <button id="termMenu" class="quiet" data-tl="actions">⋯</button>
   </header>
   <iframe id="frame" title="Terminal" allow="clipboard-read; clipboard-write"></iframe>
@@ -69,6 +70,13 @@
   <label><span data-t="folder"></span><input id="pName" data-tp="folderPh" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
   <div class="row end"><button type="button" class="quiet" data-close data-t="cancel"></button><button value="ok" class="primary" data-t="add"></button></div>
 </form></dialog>
+
+<dialog id="copyDialog">
+  <div class="row"><h2 data-t="copyTitle"></h2><button type="button" class="quiet" data-close data-t="close"></button></div>
+  <ul id="links"></ul>
+  <pre id="copyText" tabindex="0"></pre>
+  <button type="button" id="copyAll" class="primary big" data-t="copyAll"></button>
+</dialog>
 
 <dialog id="menuDialog"><form method="dialog"><h2 id="menuTitle"></h2><div id="menuItems"></div><button type="button" class="quiet big" data-close data-t="cancel"></button></form></dialog>
 <dialog id="askDialog"><form method="dialog"><p id="askText"></p><input id="askInput" maxlength="60">

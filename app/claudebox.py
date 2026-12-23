@@ -29,6 +29,9 @@ ID_RE = re.compile(r"[0-9a-f]{8}")
 PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 SHORT_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 URL_REPO_RE = re.compile(r"(https://|ssh://)[^\s]+|[A-Za-z0-9_.-]+@[A-Za-z0-9.-]+:[^\s]+")
+OSC8_RE = re.compile(r"\x1b\]8;[^;\x1b\x07]*;(https?://[^\x1b\x07]+)")
+ESCAPE_RE = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|[\x0e\x0f]")
+LINK_RE = re.compile(r"https?://[^\s<>\"'`│]+")
 MAX_BODY = 256 * 1024
 COOKIE = "claudebox"
 CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -396,6 +399,17 @@ class Deck:
             self.tmux("send-keys", "-t", target, "Enter")
         return {}
 
+    def text(self, cid):
+        """Terminal history as plain text plus all links in it, newest first."""
+        self.chat(cid)
+        target = "=c-%s:" % cid
+        if "c-" + cid not in self.panes():
+            return {"text": "", "links": []}
+        width = int(self.tmux("display-message", "-p", "-t", target, "#{pane_width}").strip() or 0)
+        raw = self.tmux("capture-pane", "-p", "-e", "-J", "-S", "-2000", "-t", target)
+        plain = "\n".join(line.rstrip() for line in ESCAPE_RE.sub("", raw).splitlines()).strip("\n")
+        return {"text": plain, "links": find_links(raw, plain, width)}
+
     def add_project(self, body):
         repo, name = str(body.get("repo") or "").strip(), str(body.get("name") or "").strip()
         if repo:
@@ -444,6 +458,25 @@ class Deck:
                 log.exception("watch")
 
 
+def find_links(raw, plain, width):
+    """Programs break long links themselves. The hidden terminal link (OSC 8) has the full address; without one,
+    a line that fills the whole width is taken to continue on the next line."""
+    hidden = OSC8_RE.findall(raw)
+    found, lines = [], plain.split("\n")
+    for i, line in enumerate(lines):
+        for m in LINK_RE.finditer(line):
+            link, n = m.group(), i
+            while width and m.end() == len(line) and len(lines[n]) == width and n + 1 < len(lines) and re.fullmatch(r"\S+", lines[n + 1]):
+                n += 1
+                link += lines[n]
+            link = link.rstrip(".,;:!?")
+            if link.endswith(")") and "(" not in link:
+                link = link[:-1]
+            if not any(h.startswith(link) for h in hidden):
+                found.append(link)
+    return list(dict.fromkeys(reversed(found + hidden)))[:20]
+
+
 def clean_name(value):
     text = "".join(ch for ch in str(value or "") if ch.isprintable()).strip()
     return text.lstrip("-").strip()[:60]
@@ -485,6 +518,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self.auth.ok(self.headers):
                 return self.send(401, {"error": "login"})
             return self.send(200, self.deck.state())
+        m = re.fullmatch(r"/api/chats/([0-9a-f]{8})/text", path)
+        if m:
+            if not self.auth.ok(self.headers):
+                return self.send(401, {"error": "login"})
+            try:
+                return self.send(200, self.deck.text(m.group(1)))
+            except UserError as e:
+                return self.send(e.status, {"error": e.code, "detail": e.detail})
         # static files hold no private data, so the login page can use them
         name = "index.html" if path == "/" else path.lstrip("/")
         ext = os.path.splitext(name)[1]
