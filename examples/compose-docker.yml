@@ -1,0 +1,31 @@
+# claudebox plus a private Docker daemon for the sessions. The docker container is privileged, see README.md.
+# CLAUDEBOX_PASSWORD='a long random password' docker compose -f examples/compose-docker.yml up -d
+services:
+  claudebox:
+    image: ghcr.io/OWNER/claudebox:latest
+    restart: unless-stopped
+    environment:
+      CLAUDEBOX_AUTH: password
+      CLAUDEBOX_PASSWORD: ${CLAUDEBOX_PASSWORD:?set a password with at least 12 characters}
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: '1'
+      DOCKER_CERT_PATH: /certs/client
+    volumes:
+      - home:/home/dev
+      - certs:/certs/client:ro
+    ports:
+      - 127.0.0.1:8080:8080
+
+  docker:
+    image: docker:29-dind
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - home:/home/dev
+      - certs:/certs/client
+      - docker:/var/lib/docker
+
+volumes:
+  home:
+  certs:
+  docker:

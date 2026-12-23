@@ -7,7 +7,9 @@ Run several [Claude Code](https://code.claude.com/docs) sessions in one containe
 - [Remote Control](https://code.claude.com/docs/en/remote-control) per chat, or per project so that you can start new chats from the Claude app
 - Optional Git worktree per chat, so parallel chats do not collide
 - Chats are resumed after a container restart
-- Tools included: git, gh, Python with uv, Node.js, Go, build tools, ripgrep, jq, sqlite and more
+- Works on phones and as a two-column view on desktop screens
+- Optional Docker for the sessions, through a separate Docker-in-Docker container
+- Tools included: git, gh, the Docker CLI with Buildx and Compose, Python with uv, Node.js, Go, build tools, ripgrep, jq, sqlite and more
 
 claudebox is an independent project, not affiliated with or endorsed by Anthropic. Claude Code is not part of the image. It is downloaded from Anthropic on first start.
 
@@ -54,6 +56,15 @@ Values marked * can also be read from a file with the suffix `_FILE`.
 | `PUID`, `PGID` | `1000` | Owner of the files in the home volume |
 
 Own setup steps: mount scripts to `/etc/claudebox/init.d/*.sh` or create `~/.claudebox/init.sh`. They run as the normal user on every start.
+
+## Docker for the sessions
+
+The image contains the Docker CLI, not a daemon. The daemon runs in a second container based on the official `docker:dind` image, so claudebox itself stays unprivileged and never sees the Docker daemon of the host. See [`examples/compose-docker.yml`](examples/compose-docker.yml).
+
+- The dind container is privileged. Whoever controls it can take over the host, so enable it only if you trust the sessions that far.
+- The home volume is mounted at the same path in both containers, so bind mounts like `-v "$PWD:/app"` work inside the home directory.
+- Published ports are reachable at the host name `docker`, for example `curl http://docker:3000`.
+- Swarm services cannot be privileged. `dind-launcher.sh` in the image is a small service that starts the dind container on its node instead, see [`examples/swarm-docker.yml`](examples/swarm-docker.yml).
 
 ## Good to know
 

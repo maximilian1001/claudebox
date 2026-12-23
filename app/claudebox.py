@@ -62,6 +62,7 @@ class Config:
         self.hook = env.get("CLAUDEBOX_SESSION_HOOK", "claudebox-session-hook")
         self.mode = env.get("CLAUDEBOX_DEFAULT_MODE", "auto")
         self.remote = flag(env.get("CLAUDEBOX_DEFAULT_REMOTE_CONTROL", "1"))
+        self.font = int(env.get("CLAUDEBOX_FONT_SIZE", "13"))
         self.capacity = int(env.get("CLAUDEBOX_REMOTE_CAPACITY", "8"))
         if self.mode not in MODES:
             raise SystemExit("CLAUDEBOX_DEFAULT_MODE must be one of: " + ", ".join(MODES))
@@ -218,7 +219,7 @@ class Deck:
                 projects.append({"name": name, "git": os.path.exists(os.path.join(path, ".git"))})
         return {"title": self.cfg.title, "chats": chats, "projects": projects, "modes": MODES,
                 "defaults": {"mode": self.cfg.mode, "remote": self.cfg.remote},
-                "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
+                "font": self.font, "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
 
     # --- chats
     def command(self, c):

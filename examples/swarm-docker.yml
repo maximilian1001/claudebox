@@ -1,0 +1,38 @@
+# Docker for the sessions on Docker Swarm. Add this to the stack of your claudebox service.
+# /srv/claudebox must be the same shared storage on the nodes involved.
+services:
+  claudebox:
+    # image, sign-in and labels: see traefik-forward-auth.yml
+    environment:
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: '1'
+      DOCKER_CERT_PATH: /certs/client
+    volumes:
+      - /srv/claudebox/home:/home/dev
+      - /srv/claudebox/docker-certs:/certs/client:ro
+    networks: [docker]
+
+  dind:
+    image: ghcr.io/OWNER/claudebox:latest
+    entrypoint: [tini, --, /usr/lib/claudebox/dind-launcher.sh]
+    environment:
+      DIND_NETWORK: claudebox_docker
+      DIND_HOME: /srv/claudebox/home
+      DIND_CERTS: /srv/claudebox/docker-certs
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      disable: true
+    networks: [docker]
+    stop_grace_period: 40s
+    deploy:
+      update_config:
+        order: stop-first
+      placement:
+        constraints: [node.hostname == my-node]   # images and build cache stay on this node
+
+networks:
+  docker:
+    name: claudebox_docker
+    driver: overlay
+    attachable: true

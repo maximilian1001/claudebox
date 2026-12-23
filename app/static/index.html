@@ -15,7 +15,7 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<main id="home" hidden>
+<main id="home">
   <header><h1 id="title">claudebox</h1><button id="logout" class="quiet" data-t="logout" hidden></button></header>
   <p id="banner" class="banner" hidden></p>
   <button id="new" class="primary big" data-t="newChat"></button>
@@ -28,7 +28,9 @@
   </section>
 </main>
 
-<section id="term" hidden>
+<p id="placeholder" class="muted" data-t="placeholder"></p>
+
+<section id="term">
   <header>
     <button id="back" class="quiet" data-tl="back">‹</button>
     <strong id="termName"></strong>

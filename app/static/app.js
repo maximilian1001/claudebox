@@ -2,7 +2,7 @@
 const TEXT = {
   en: { newChat: 'New chat', empty: 'No chats yet. Start one above.', projects: 'Projects', addProject: 'Add project', logout: 'Sign out',
     projectsHint: 'With the switch on, you can also start new chats for a project directly in the Claude app.',
-    openShell: 'Open a plain terminal', back: 'Back', actions: 'Actions', composer: 'Message', send: 'Send', password: 'Password', login: 'Sign in',
+    placeholder: 'Pick a chat on the left or start a new one.', openShell: 'Open a plain terminal', back: 'Back', actions: 'Actions', composer: 'Message', send: 'Send', password: 'Password', login: 'Sign in',
     project: 'Project', name: 'Name', optional: 'Optional', mode: 'Permissions', remote: 'Remote Control', remoteHint: 'Shows the chat in the Claude app and on claude.ai/code',
     worktree: 'Own working copy', worktreeHint: 'Git worktree with its own branch, so parallel chats do not collide', cancel: 'Cancel', start: 'Start',
     repo: 'Repository', repoPh: 'owner/repo or URL, empty for a new project', folder: 'Folder name', folderPh: 'Taken from the repository', add: 'Add',
@@ -16,7 +16,7 @@ const TEXT = {
     e_git_failed: 'Git failed', e_worktree_failed: 'Could not create the working copy. A new project needs a first commit', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
   de: { newChat: 'Neuer Chat', empty: 'Noch keine Chats. Starte oben einen.', projects: 'Projekte', addProject: 'Projekt hinzufügen', logout: 'Abmelden',
     projectsHint: 'Mit eingeschaltetem Schalter startest du neue Chats für ein Projekt auch direkt in der Claude-App.',
-    openShell: 'Einfaches Terminal öffnen', back: 'Zurück', actions: 'Aktionen', composer: 'Nachricht', send: 'Senden', password: 'Passwort', login: 'Anmelden',
+    placeholder: 'Wähle links einen Chat oder starte einen neuen.', openShell: 'Einfaches Terminal öffnen', back: 'Zurück', actions: 'Aktionen', composer: 'Nachricht', send: 'Senden', password: 'Passwort', login: 'Anmelden',
     project: 'Projekt', name: 'Name', optional: 'Optional', mode: 'Rechte', remote: 'Remote Control', remoteHint: 'Zeigt den Chat in der Claude-App und auf claude.ai/code',
     worktree: 'Eigene Arbeitskopie', worktreeHint: 'Git-Worktree mit eigenem Branch, damit sich parallele Chats nicht stören', cancel: 'Abbrechen', start: 'Starten',
     repo: 'Repository', repoPh: 'owner/repo oder URL, leer für ein neues Projekt', folder: 'Ordnername', folderPh: 'Wird vom Repository übernommen', add: 'Hinzufügen',
@@ -33,6 +33,7 @@ const lang = navigator.language.startsWith('de') ? 'de' : 'en';
 const t = k => TEXT[lang][k] ?? k;
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const desktop = matchMedia('(min-width: 900px)');
 let state = null, last = '', current = null, toastTimer;
 
 document.documentElement.lang = lang;
@@ -57,7 +58,7 @@ async function api(path, body) {
   return data;
 }
 const act = fn => async (...a) => { try { await fn(...a); } catch (e) { if (e.message) toast(e.message); } };
-function show(view) { for (const v of ['home', 'term', 'login']) $(v).hidden = v !== view; }
+function show(view) { document.body.dataset.view = view; $('login').hidden = view !== 'login'; }
 function dialog(id) {
   return new Promise(res => { const d = $(id); d.returnValue = ''; d.addEventListener('close', () => res(d.returnValue), { once: true }); d.showModal(); });
 }
@@ -84,7 +85,7 @@ function render() {
     const info = [c.kind === 'shell' ? t('shell') : c.project, c.remote && 'Remote Control', c.branch, c.title].filter(Boolean).join(' · ');
     const open = el('button', { className: 'open', onclick: () => openChat(c) }, el('b', { textContent: c.name }),
       el('small', {}, el('span', { className: 's-' + c.status, textContent: t(c.status) }), info ? ' · ' + info : ''));
-    return el('li', {}, open, el('button', { className: 'quiet', textContent: '⋯', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }));
+    return el('li', { className: c.id === current ? 'current' : '' }, open, el('button', { className: 'quiet', textContent: '⋯', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }));
   }));
   $('projects').replaceChildren(...state.projects.map(p => {
     const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = srv?.status === 'running';
@@ -109,13 +110,14 @@ function termHeader() {
   $('termRemote').hidden = !c || c.kind !== 'chat' || c.remote;
   $('termRemote').textContent = t('remote');
 }
+const termUrl = () => `term/?arg=${current}&fontSize=${(state?.font || 13) + (desktop.matches ? 1 : 0)}`;
 function route() {
   const id = location.hash.slice(1);
   if (/^[0-9a-f]{8}$/.test(id)) {
     show('term');
-    if (current !== id) { current = id; $('frame').src = 'term/?arg=' + id; }
-    if (state) termHeader();
+    if (current !== id) { current = id; $('frame').src = termUrl(); }
   } else { current = null; $('frame').src = 'about:blank'; show('home'); }
+  if (state) render();
 }
 const setRemote = act(async c => {
   if (c.remote && !await ask(t('remoteOffQ'))) return;
@@ -123,7 +125,7 @@ const setRemote = act(async c => {
   if (!c.remote && c.status === 'running') toast(t('remoteSent')); else reloadFrame();
   await refresh();
 });
-function reloadFrame() { if (current) { const f = $('frame'); f.src = 'about:blank'; setTimeout(() => { f.src = 'term/?arg=' + current; }, 400); } }
+function reloadFrame() { if (current) { const f = $('frame'); f.src = 'about:blank'; setTimeout(() => { f.src = termUrl(); }, 400); } }
 const menu = act(async id => {
   const c = state.chats.find(x => x.id === id); if (!c) return;
   const items = [], fns = [];
@@ -190,7 +192,8 @@ $('composer').onsubmit = act(async e => {
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 $('frame').onload = () => {
   const doc = $('frame').contentDocument; let y = null;
-  if (!doc) return;
+  if (!doc || !current) return;
+  if (matchMedia('(pointer: fine)').matches) $('frame').contentWindow.focus();
   doc.addEventListener('touchstart', e => { y = e.touches.length === 1 ? e.touches[0].clientY : null; }, { capture: true, passive: true });
   doc.addEventListener('touchmove', e => {
     if (y === null) return;

@@ -10,8 +10,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli.gpg \
  && echo "deb [signed-by=/usr/share/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+ && curl -fsSL https://download.docker.com/linux/debian/gpg -o /usr/share/keyrings/docker.asc \
+ && echo "deb [signed-by=/usr/share/keyrings/docker.asc] https://download.docker.com/linux/debian trixie stable" > /etc/apt/sources.list.d/docker.list \
  && apt-get update \
- && apt-get install -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends docker-ce-cli docker-buildx-plugin docker-compose-plugin \
       bash-completion bind9-dnsutils build-essential fd-find file gh git git-lfs gnupg iproute2 iputils-ping jq less make \
       man-db nano netcat-openbsd openssh-client patch pkg-config procps psmisc python3 python3-dev python3-pip python3-venv ripgrep rsync \
       shellcheck sqlite3 sudo tini tmux tree unzip vim-tiny wget xz-utils zip \
@@ -49,7 +51,7 @@ RUN case "$TARGETARCH" in \
 RUN useradd -m -u 1000 -s /bin/bash dev && mkdir -p /etc/claudebox/init.d
 
 COPY image/Caddyfile image/tmux.conf /etc/claudebox/
-COPY --chmod=755 image/entrypoint.sh image/run.sh image/attach.sh /usr/lib/claudebox/
+COPY --chmod=755 image/entrypoint.sh image/run.sh image/attach.sh image/dind-launcher.sh /usr/lib/claudebox/
 COPY --chmod=755 image/session-hook.py /usr/local/bin/claudebox-session-hook
 COPY app /usr/lib/claudebox/app
 
