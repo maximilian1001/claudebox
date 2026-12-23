@@ -255,6 +255,41 @@ async function useFont(win) {
   if (!family.includes('ClaudeboxSymbols')) family += ', ClaudeboxSymbols'; // another font is configured
   win.term.options.fontFamily = 'monospace'; win.term.options.fontFamily = family; win.term.fit?.();
 }
+// Android keyboards rewrite whole words (autocorrect), and the terminal then sends everything typed so far once more.
+// So it gets another input field there: one that was a password field, which makes keyboards leave the text alone. It is
+// emptied after every input, so even a keyboard that ignores this finds nothing to rewrite.
+async function plainInput(win) {
+  for (let i = 0; i < 100 && !win.term?.textarea; i++) await new Promise(r => setTimeout(r, 50));
+  const { term } = win, area = term?.textarea;
+  if (!area) return;
+  const box = win.document.createElement('input'), FILL = '  '; // something to delete, or backspace goes unnoticed
+  let composing = false;
+  box.type = 'password'; area.after(box); box.type = 'text';
+  Object.entries({ autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'enter', 'aria-label': area.ariaLabel || 'Terminal' }).forEach(a => box.setAttribute(...a));
+  box.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px;pointer-events:none';
+  const send = text => { if (text) term.input(text, true); };
+  const reset = () => { box.value = FILL; box.setSelectionRange(FILL.length, FILL.length); };
+  // what is in the field now, compared to the filler
+  const flush = () => {
+    const v = box.value;
+    if (v.startsWith(FILL)) send(v.slice(FILL.length)); else send('\x7f'.repeat(Math.max(1, FILL.length - v.length)) + v.trimStart());
+    reset();
+  };
+  area.focus = () => box.focus({ preventScroll: true });
+  area.addEventListener('focus', e => { if (e.isTrusted) box.focus({ preventScroll: true }); });
+  box.addEventListener('focus', () => { reset(); area.dispatchEvent(new win.FocusEvent('focus')); });
+  box.addEventListener('blur', () => { composing = false; area.dispatchEvent(new win.FocusEvent('blur')); });
+  box.addEventListener('compositionstart', () => { composing = true; });
+  box.addEventListener('compositionend', () => { composing = false; flush(); });
+  box.addEventListener('input', e => { e.stopPropagation(); if (!composing && box.value !== FILL) flush(); });
+  box.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); term.paste(e.clipboardData.getData('text/plain')); });
+  box.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229 || (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey)) return; // arrives as input
+    e.preventDefault();
+    area.dispatchEvent(new win.KeyboardEvent('keydown', { key: e.key, code: e.code, keyCode: e.keyCode, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey, metaKey: e.metaKey, cancelable: true }));
+  });
+}
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 $('frame').onload = () => {
   const doc = $('frame').contentDocument, id = current; let y = null;
@@ -262,6 +297,7 @@ $('frame').onload = () => {
   if (!current || doc.URL === 'about:blank') return;
   doc.documentElement.style.colorScheme = 'dark'; // dark scroll bar next to the terminal
   completeLinks($('frame').contentWindow, current);
+  if (/Android/.test(navigator.userAgent)) plainInput($('frame').contentWindow);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   // without the font the system font stays; a slow connection must not hide the terminal for long
   Promise.race([useFont($('frame').contentWindow).catch(() => {}).then(() => wait(150)), wait(3000)])
