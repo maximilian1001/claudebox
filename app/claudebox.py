@@ -219,7 +219,7 @@ class Deck:
                 projects.append({"name": name, "git": os.path.exists(os.path.join(path, ".git"))})
         return {"title": self.cfg.title, "chats": chats, "projects": projects, "modes": MODES,
                 "defaults": {"mode": self.cfg.mode, "remote": self.cfg.remote},
-                "font": self.font, "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
+                "font": self.cfg.font, "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
 
     # --- chats
     def command(self, c):

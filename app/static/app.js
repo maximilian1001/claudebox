@@ -193,6 +193,7 @@ $('composer').onsubmit = act(async e => {
 $('frame').onload = () => {
   const doc = $('frame').contentDocument; let y = null;
   if (!doc || !current) return;
+  doc.documentElement.style.colorScheme = 'dark'; // dark scroll bar next to the terminal
   if (matchMedia('(pointer: fine)').matches) $('frame').contentWindow.focus();
   doc.addEventListener('touchstart', e => { y = e.touches.length === 1 ? e.touches[0].clientY : null; }, { capture: true, passive: true });
   doc.addEventListener('touchmove', e => {
