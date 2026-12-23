@@ -17,7 +17,7 @@ main > * { min-width: 0; }
 header, .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .end { justify-content: flex-end; }
 .banner { margin: 0; padding: 12px; border: 1px solid var(--bad); border-radius: 10px; }
-ul { list-style: none; margin: 0 0 8px; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+ul { list-style: none; overflow: hidden; margin: 0 0 8px; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 ul:empty { display: none; }
 li { display: flex; align-items: center; min-height: 60px; } li + li { border-top: 1px solid var(--line); }
 li .open { flex: 1; min-width: 0; display: block; text-align: left; border: 0; background: none; padding: 10px 14px; }
