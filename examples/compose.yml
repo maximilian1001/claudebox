@@ -1,6 +1,7 @@
 # Quick start:  CLAUDEBOX_PASSWORD='a long random password' docker compose up -d
 services:
   claudebox:
+    hostname: claudebox # shown in the Claude app
     image: ghcr.io/OWNER/claudebox:latest
     restart: unless-stopped
     environment:

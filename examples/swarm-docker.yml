@@ -13,6 +13,7 @@ services:
     networks: [docker]
 
   dind:
+    hostname: claudebox # shown in the Claude app
     image: ghcr.io/OWNER/claudebox:latest
     entrypoint: [tini, --, /usr/lib/claudebox/dind-launcher.sh]
     environment:

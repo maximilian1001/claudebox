@@ -2,6 +2,7 @@
 # Traefik adds X-Proxy-Secret, so other containers on the same network cannot bypass the sign-in.
 services:
   claudebox:
+    hostname: claudebox # shown in the Claude app
     image: ghcr.io/OWNER/claudebox:latest
     environment:
       CLAUDEBOX_AUTH: proxy
