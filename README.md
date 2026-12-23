@@ -153,6 +153,10 @@ The pictures on this page show made-up projects and a scripted session, not real
 
 The terminal uses JetBrains Mono, patched by [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) 3.5.1, under the SIL Open Font License (`app/static/jetbrains-mono-nerd-OFL.txt`). Symbols it lacks come from Google's Noto fonts, under the same license (`app/static/claudebox-symbols-OFL.txt`); `tools/build-symbols.py` builds that font.
 
+## License
+
+[MIT](LICENSE). The bundled fonts have their own license, see above.
+
 ---
 
 claudebox is an independent project, not affiliated with or endorsed by Anthropic. Claude Code is not part of the image. It is downloaded from Anthropic on first start.
