@@ -38,15 +38,15 @@ li .open { flex: 1; min-width: 0; align-self: stretch; justify-content: flex-sta
 li .open:active { transform: none; background: var(--hover); }
 li .open > span:last-child { min-width: 0; }
 li .open b, li .open small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } li .open b { font-weight: 600; }
-.dot { width: 10px; height: 10px; flex: none; border: 2px solid var(--muted); border-radius: 50%; }
-.dot.s-running { border-color: var(--ok); background: var(--ok); } .dot.s-failed { border-color: var(--bad); background: var(--bad); }
+.status { width: 22px; height: 22px; } .s-stopped { color: var(--muted); } li > .status { margin-left: 16px; } li > .status + .switch { padding-left: 13px; }
 .s-running { color: var(--ok); } .s-failed { color: var(--bad); }
 li:has(> .confirm) { flex-wrap: wrap; } .confirm { flex: 1 0 calc(100% - 14px); margin: 0 4px 10px 10px; background: var(--tint); font-weight: 600; }
 .switch { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 10px 8px 10px 16px; min-height: 64px; cursor: pointer; }
 .switch > span:first-child { min-width: 0; font-size: 1rem; font-weight: 400; } .switch b { display: block; font-weight: 600; overflow-wrap: anywhere; } .switch small { display: block; font-weight: 400; } small.s-failed { color: var(--bad); }
 input[type=checkbox] { appearance: none; position: relative; width: 44px; height: 26px; flex: none; margin: 0; border-radius: 13px; background: color-mix(in srgb, var(--muted) 75%, var(--card)); cursor: pointer; transition: background-color .15s; }
 input[type=checkbox]::before { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform .15s; }
-input[type=checkbox]:checked { background: var(--accent); } input[type=checkbox]:checked::before { transform: translateX(18px); }
+input[type=checkbox]:checked { background: var(--accent); } input[type=checkbox]:checked::before { transform: translateX(18px);
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-7' fill='none' stroke='%23a4482a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 #empty { padding: 26px 16px; text-align: center; border: 1px dashed var(--line); border-radius: 16px; }
 label { display: grid; gap: 6px; margin: 16px 0; } label > span:first-child { font-size: .9rem; font-weight: 500; }
 label.check { grid-template-columns: 1fr auto; gap: 16px; align-items: center; cursor: pointer; } label.check input { order: 1; } .check b { font-weight: 600; }
@@ -69,7 +69,7 @@ body:not([data-view=home]) #home, body:not([data-view=term]) #term, #placeholder
 #login { max-width: 360px; margin: 16vh auto 0; padding: 0 20px; }
 #term { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-#term header { gap: 2px; min-height: 52px; padding: 0 4px; border-bottom: 1px solid var(--line); } #term header strong { flex: 1; min-width: 0; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#term header { gap: 2px; min-height: 52px; padding: 0 4px; border-bottom: 1px solid var(--line); } #termStatus { display: flex; } #term header strong { flex: 1; min-width: 0; padding: 0 9px; line-height: 1.25; } #term header strong > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #term header small { font-size: .8rem; font-weight: 400; }
 #frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--term); }
 #keys { display: flex; gap: 5px; padding: 8px 8px 6px; overflow-x: auto; border-top: 1px solid var(--line); } #keys button { flex: 1 0 auto; min-width: 34px; padding: 0 5px; font-size: .875rem; border-radius: 10px; }
 #keys button:active, #menuItems button:active { background: var(--tint); }

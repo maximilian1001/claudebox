@@ -43,11 +43,13 @@ document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t(e.dataset
 document.querySelectorAll('[data-tl]').forEach(e => { e.ariaLabel = t(e.dataset.tl); });
 document.querySelectorAll('[data-tp]').forEach(e => { e.placeholder = t(e.dataset.tp); if (!e.labels?.length) e.ariaLabel = t(e.dataset.tp); });
 
-function icon(name) {
+function icon(name, cls = '') {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
-  svg.setAttribute('class', 'i'); svg.setAttribute('aria-hidden', 'true'); use.setAttribute('href', '#i-' + name); svg.append(use);
+  svg.setAttribute('class', ('i ' + cls).trim()); svg.setAttribute('aria-hidden', 'true'); use.setAttribute('href', '#i-' + name); svg.append(use);
   return svg;
 }
+// the shape tells the state, not only the color; the text next to it says it too
+const statusIcon = s => icon(s === 'waiting' ? 'running' : s, 'status s-' + (s === 'waiting' ? 'running' : s));
 function toast(msg, ms = 5000) {
   clearTimeout(toastTimer); $('toast').textContent = msg; $('toast').hidden = false;
   if (ms) toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
@@ -90,7 +92,7 @@ function render() {
   $('empty').hidden = chats.length > 0;
   $('chats').replaceChildren(...chats.map(c => {
     const info = [c.kind === 'shell' ? t('shell') : c.project, c.remote && 'Remote Control', c.branch, c.title].filter(Boolean).join(' · ');
-    const open = el('button', { className: 'open', onclick: () => openChat(c) }, el('span', { className: 'dot s-' + c.status }), el('span', {}, el('b', { textContent: c.name }),
+    const open = el('button', { className: 'open', onclick: () => openChat(c) }, statusIcon(c.status), el('span', {}, el('b', { textContent: c.name }),
       el('small', {}, el('span', { className: 's-' + c.status, textContent: t(c.status) }), info ? ' · ' + info : '')));
     return el('li', { className: c.id === current ? 'current' : '' }, open, el('button', { className: 'quiet icon', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }, icon('more')));
   }));
@@ -105,6 +107,7 @@ function render() {
     const failed = srv?.status === 'failed';
     const li = el('li', {}, el('label', { className: 'switch' }, el('span', {}, el('b', { textContent: p.name }),
       el('small', { className: failed ? 's-failed' : '', textContent: t(failed ? 'failed' : 'fromApp') })), box));
+    if (failed) li.prepend(statusIcon('failed'));
     const waiting = srv?.status === 'waiting';
     if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet ' + (waiting ? 'confirm' : 'icon'), ariaLabel: t(waiting ? 'waiting' : 'shell') + ': ' + p.name, onclick: () => openChat(srv) }, ...(waiting ? [t('waiting')] : []), icon('next')));
     return li;
@@ -116,7 +119,7 @@ const openChat = act(async c => { if (c.status === 'stopped') { await api(`chats
 function termHeader() {
   const c = state.chats.find(x => x.id === current);
   $('termName').textContent = c ? c.name : '';
-  $('termDot').className = 'dot s-' + (c?.status === 'waiting' ? 'running' : c?.status);
+  $('termStatus').replaceChildren(...(c ? [statusIcon(c.status)] : [])); $('termState').textContent = c ? t(c.status) : '';
   $('termRemote').hidden = !c || c.kind !== 'chat' || c.remote;
   $('termRemote').textContent = t('remote');
 }
