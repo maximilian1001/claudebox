@@ -10,6 +10,7 @@ for a in "$@"; do
   prev=$a
 done
 echo READY
+[ "$1" = remote-control ] && printf 'Enable Remote Control? (y/n) '
 while IFS= read -r line; do
   [ "$line" = /exit ] && exit 0
   [ "$line" = /crash ] && exit 3

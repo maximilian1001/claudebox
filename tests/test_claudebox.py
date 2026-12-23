@@ -159,6 +159,14 @@ class Chats(Base):
         self.assertEqual(self.post("/api/chats", {"kind": "server", "project": "demo"})["id"], a)
         self.assertRegex(self.calls()[0], r"^remote-control --name demo --spawn worktree --capacity 8 --permission-mode auto")
 
+    def test_server_waits_for_confirmation(self):
+        self.git_project()
+        a = self.chat(kind="server", project="demo", name="demo")
+        status = lambda: next(c["status"] for c in self.deck.state()["chats"] if c["id"] == a)
+        self.wait(lambda: status() == "waiting")
+        self.post("/api/chats/%s/text" % a, {"text": "y", "enter": True})
+        self.wait(lambda: status() == "running")
+
     def test_shell(self):
         a = self.chat(kind="shell", name="sh")
         self.post("/api/chats/%s/text" % a, {"text": "echo $((40+2))x", "enter": True})

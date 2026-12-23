@@ -6,7 +6,7 @@ const TEXT = {
     project: 'Project', name: 'Name', optional: 'Optional', mode: 'Permissions', remote: 'Remote Control', remoteHint: 'Shows the chat in the Claude app and on claude.ai/code',
     worktree: 'Own working copy', worktreeHint: 'Git worktree with its own branch, so parallel chats do not collide', cancel: 'Cancel', start: 'Start',
     repo: 'Repository', repoPh: 'owner/repo or URL, empty for a new project', folder: 'Folder name', folderPh: 'Taken from the repository', add: 'Add',
-    running: 'Running', stopped: 'Stopped', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app',
+    running: 'Running', waiting: 'Confirm now', stopped: 'Stopped', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app',
     server: 'Accepts new chats from the Claude app', shell: 'Terminal', restart: 'Restart', restartQ: 'Restart this chat? The history stays, a running step is cancelled.',
     resume: 'Resume', stop: 'Stop', remove: 'Remove from list', removeQ: 'Remove this chat from the list? The branch and the Claude history stay.', rename: 'Rename',
     remoteOn: 'Turn on Remote Control', remoteOff: 'Turn off Remote Control', remoteOffQ: 'Turning it off restarts the chat. The history stays, a running step is cancelled.',
@@ -21,7 +21,7 @@ const TEXT = {
     project: 'Projekt', name: 'Name', optional: 'Optional', mode: 'Rechte', remote: 'Remote Control', remoteHint: 'Zeigt den Chat in der Claude-App und auf claude.ai/code',
     worktree: 'Eigene Arbeitskopie', worktreeHint: 'Git-Worktree mit eigenem Branch, damit sich parallele Chats nicht stören', cancel: 'Abbrechen', start: 'Starten',
     repo: 'Repository', repoPh: 'owner/repo oder URL, leer für ein neues Projekt', folder: 'Ordnername', folderPh: 'Wird vom Repository übernommen', add: 'Hinzufügen',
-    running: 'Läuft', stopped: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar',
+    running: 'Läuft', waiting: 'Noch bestätigen', stopped: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar',
     server: 'Nimmt neue Chats aus der Claude-App an', shell: 'Terminal', restart: 'Neu starten', restartQ: 'Chat neu starten? Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
     resume: 'Fortsetzen', stop: 'Beenden', remove: 'Aus der Liste entfernen', removeQ: 'Chat aus der Liste entfernen? Branch und Claude-Verlauf bleiben erhalten.', rename: 'Umbenennen',
     remoteOn: 'Remote Control einschalten', remoteOff: 'Remote Control ausschalten', remoteOffQ: 'Beim Ausschalten startet der Chat neu. Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
@@ -90,7 +90,7 @@ function render() {
     return el('li', { className: c.id === current ? 'current' : '' }, open, el('button', { className: 'quiet', textContent: '⋯', ariaLabel: t('actions') + ': ' + c.name, onclick: () => menu(c.id) }));
   }));
   $('projects').replaceChildren(...state.projects.map(p => {
-    const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = srv?.status === 'running';
+    const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = ['running', 'waiting'].includes(srv?.status);
     const box = el('input', { type: 'checkbox', checked: on, onchange: act(async () => {
       box.disabled = true;
       try {
@@ -100,7 +100,7 @@ function render() {
     const label = el('div', { className: 'pname', textContent: p.name });
     const li = el('li', {}, label, el('label', { className: 'switch' }, box, t('fromApp')));
     if (srv?.status === 'failed') label.append(el('small', { className: 's-failed', textContent: ' · ' + t('failed') }));
-    if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet', textContent: '›', ariaLabel: t('shell') + ': ' + p.name, onclick: () => openChat(srv) }));
+    if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet' + (srv.status === 'waiting' ? ' confirm' : ''), textContent: srv.status === 'waiting' ? t('waiting') + ' ›' : '›', ariaLabel: (srv.status === 'waiting' ? t('waiting') : t('shell')) + ': ' + p.name, onclick: () => openChat(srv) }));
     return li;
   }));
   if (current) termHeader();
@@ -232,12 +232,17 @@ function completeLinks(win, id) {
 // The terminal only scrolls with a mouse wheel, so turn swipes into wheel events
 // The terminal measures its font once, so the bundled one has to be loaded first and then set again.
 async function useFont(win) {
-  const load = (weight, name) => new win.FontFace('ClaudeboxMono', `url(${new URL(`jetbrains-mono-nerd-3.5.1-${name}.woff2`, location.href)})`, { weight }).load();
-  const fonts = await Promise.all([load('400', 'regular'), load('700', 'bold')]);
+  const load = (family, file, weight) => new win.FontFace(family, `url(${new URL(file, location.href)})`, { weight }).load();
+  const fonts = await Promise.all([
+    load('ClaudeboxMono', 'jetbrains-mono-nerd-3.5.1-regular.woff2', '400'),
+    load('ClaudeboxMono', 'jetbrains-mono-nerd-3.5.1-bold.woff2', '700'),
+    load('ClaudeboxSymbols', 'claudebox-symbols-1.woff2', '400 700'), // symbols the first one lacks
+  ]);
   fonts.forEach(f => win.document.fonts.add(f));
   for (let i = 0; i < 100 && !win.term?.element; i++) await new Promise(r => setTimeout(r, 50));
-  const family = win.term?.options.fontFamily;
-  if (!family?.includes('ClaudeboxMono')) return; // another font is configured
+  let family = win.term?.options.fontFamily;
+  if (!family) return;
+  if (!family.includes('ClaudeboxSymbols')) family += ', ClaudeboxSymbols'; // another font is configured
   win.term.options.fontFamily = 'monospace'; win.term.options.fontFamily = family; win.term.fit?.();
 }
 $('frame').onload = () => {

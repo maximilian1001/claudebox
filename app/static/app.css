@@ -1,4 +1,5 @@
 @font-face { font-family: ClaudeboxMono; src: url(jetbrains-mono-nerd-3.5.1-regular.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: ClaudeboxSymbols; src: url(claudebox-symbols-1.woff2) format('woff2'); font-display: swap; }
 :root { color-scheme: light dark; --bg:#f6f5f1; --card:#fff; --text:#22231f; --muted:#696a62; --line:#dddbd2; --accent:#1f6f5c; --on:#fff; --bad:#b3372b; }
 @media (prefers-color-scheme: dark) { :root { --bg:#191a1c; --card:#242629; --text:#ececea; --muted:#a2a39d; --line:#383b3f; --accent:#6fc7ae; --on:#10201b; --bad:#f08a7c; } }
 * { box-sizing: border-box; }
@@ -23,6 +24,7 @@ ul:empty { display: none; }
 li { display: flex; align-items: center; min-height: 60px; } li + li { border-top: 1px solid var(--line); }
 li .open { flex: 1; min-width: 0; display: block; text-align: left; border: 0; background: none; padding: 10px 14px; }
 li .open b, li .open small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li:has(> .confirm) { flex-wrap: wrap; } .confirm { flex: 1 0 100%; text-align: left; font-weight: 600; }
 .s-running { color: var(--accent); } .s-failed { color: var(--bad); }
 .pname { flex: 1; min-width: 0; padding: 10px 14px; overflow-wrap: anywhere; }
 .switch { display: flex; align-items: center; gap: 8px; padding: 0 14px; min-height: 44px; font-size: .875rem; }
@@ -36,7 +38,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 body:not([data-view=home]) #home, body:not([data-view=term]) #term, #placeholder { display: none; }
 #copyDialog { width: min(900px, calc(100vw - 16px)); max-height: calc(100dvh - 24px); padding: 12px; }
 #copyDialog[open] { display: flex; flex-direction: column; gap: 10px; }
-#copyText { flex: 1; min-height: 160px; margin: 0; padding: 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ClaudeboxMono, ui-monospace, Menlo, Consolas, monospace;
+#copyText { flex: 1; min-height: 160px; margin: 0; padding: 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ClaudeboxMono, ClaudeboxSymbols, ui-monospace, Menlo, Consolas, monospace;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; -webkit-user-select: text; user-select: text; }
 .offscreen { position: fixed; top: 0; left: -200vw; width: 10px; height: 10px; }
 #links { flex: none; max-height: 35vh; overflow-y: auto; margin: 0; }

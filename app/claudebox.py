@@ -211,6 +211,10 @@ class Deck:
             for c in self.chats.values():
                 p = panes.get("c-" + c["id"])
                 status = "stopped" if not p else "failed" if p["dead"] else "running"
+                if status == "running" and c["kind"] == "server":  # asks once before Remote Control starts
+                    screen = self.tmux("capture-pane", "-p", "-J", "-t", "=c-%s:" % c["id"], check=False)
+                    if screen.rstrip().endswith("(y/n)"):
+                        status = "waiting"
                 title = p["title"] if p and p["title"] != host else ""
                 chats.append({**{k: c[k] for k in ("id", "kind", "name", "project", "mode", "remote", "branch", "created")},
                               "status": status, "title": title, "activity": p["activity"] if p else c.get("stopped", 0)})

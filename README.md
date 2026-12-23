@@ -80,4 +80,4 @@ The image contains the Docker CLI, not a daemon. The daemon runs in a second con
 
 ## Third-party
 
-The terminal uses JetBrains Mono, patched by [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) 3.5.1, under the SIL Open Font License (`app/static/jetbrains-mono-nerd-OFL.txt`).
+The terminal uses JetBrains Mono, patched by [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) 3.5.1, under the SIL Open Font License (`app/static/jetbrains-mono-nerd-OFL.txt`). Symbols it lacks come from Google's Noto fonts, under the same license (`app/static/claudebox-symbols-OFL.txt`); `tools/build-symbols.py` builds that font.
