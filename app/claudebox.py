@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("claudebox")
 
-VERSION = "0.2.0"  # a new number on main becomes a release, with the notes from CHANGELOG.md
+VERSION = "0.2.1"  # a new number on main becomes a release, with the notes from CHANGELOG.md
 
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions")
 KEYS = {"Escape", "Tab", "BTab", "Up", "Down", "Left", "Right", "Enter", "C-c", "C-d", "PageUp", "PageDown", "BSpace"}
@@ -37,6 +37,7 @@ ESCAPE_RE = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b\[[0-9;:?]*[ -/]*
 LINK_RE = re.compile(r"https?://[^\s<>\"'`│]+")
 AUTO_NAME_RE = re.compile(r".* \d\d\.\d\d\. \d\d:\d\d")
 REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+BUSY_RE = re.compile(r"^\s*[\u00b7\u2722\u2733\u2736\u273b\u273d*] \S.*\u2026|esc to interrupt", re.M)  # the line Claude Code shows while it works
 MAX_BODY = 256 * 1024
 HISTORY_BYTES, HISTORY_ITEMS = 8 * 1024 * 1024, 300
 COOKIE = "claudebox"
@@ -230,7 +231,7 @@ class Deck:
                         status = "waiting"
                 chats.append({**{k: c[k] for k in ("id", "kind", "project", "mode", "remote", "branch", "created")},
                               "name": c["name"] if c["named"] else c.get("title", ""), "status": status,
-                              "busy": status == "running" and c["kind"] == "chat" and split_title(p["title"])[0], "activity": p["activity"] if p else c.get("stopped", 0)})
+                              "busy": status == "running" and c["kind"] == "chat" and self.is_busy(c["id"]), "activity": p["activity"] if p else c.get("stopped", 0)})
         chats.sort(key=lambda c: (c["status"] == "stopped", -c["created"]))
         projects = []
         for name in sorted(os.listdir(self.cfg.projects), key=str.lower):
@@ -241,12 +242,16 @@ class Deck:
                 "defaults": {"mode": self.cfg.mode, "remote": self.cfg.remote},
                 "font": self.cfg.font, "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
 
+    def is_busy(self, cid):
+        screen = self.tmux("capture-pane", "-p", "-t", "=c-%s:" % cid, check=False)
+        return bool(BUSY_RE.search("\n".join(screen.rstrip().splitlines()[-20:])))
+
     def note_titles(self, panes):
         """Claude Code names a conversation after its first message. Keep that name for the time the chat is paused."""
         dirty = False
         for c in self.chats.values():
             pane = panes.get("c-" + c["id"])
-            title = split_title(pane["title"])[1] if pane and c["kind"] == "chat" else ""
+            title = clean_title(pane["title"]) if pane and c["kind"] == "chat" else ""
             if title and title != c.get("title"):
                 c["title"], dirty = title, True
         if dirty:
@@ -538,13 +543,11 @@ class Deck:
                 log.exception("watch")
 
 
-def split_title(title):
-    """Claude Code puts a symbol in front of the terminal title: a star while it waits, an animation while it works."""
-    m = re.fullmatch(r"([^\w\s])\ufe0f?\s+(.+)", title)
-    if not m:
-        return False, ""
-    text = clean_name(m.group(2))
-    return m.group(1) != "\u2733", "" if text.lower() == "claude code" else text
+def clean_title(title):
+    """Claude Code puts a symbol in front of its terminal title. Without one the title is not from Claude Code."""
+    m = re.fullmatch(r"[^\w\s]\ufe0f?\s+(.+)", title)
+    text = clean_name(m.group(1)) if m else ""
+    return "" if text.lower() == "claude code" else text
 
 
 def transcript_items(line):

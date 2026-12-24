@@ -19,5 +19,6 @@ while IFS= read -r line; do
   [ "$line" = /exit ] && exit 0
   [ "$line" = /crash ] && exit 3
   case "$line" in "/title "*) printf '\033]0;%s\007' "${line#/title }" ;; esac
+  case "$line" in "/screen "*) printf '\033[2J\033[H%s\n' "${line#/screen }"; continue ;; esac
   echo "GOT:$line"
 done

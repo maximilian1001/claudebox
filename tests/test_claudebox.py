@@ -146,19 +146,26 @@ class Chats(Base):
         self.assertRegex(self.calls()[1], r"--remote-control mine$")
         self.assertEqual(self.chat_state(a)["name"], "")
         for cid in (a, b):
-            self.post("/api/chats/%s/text" % cid, {"text": "/title \u2802 Fix the login", "enter": True})
-        self.wait(lambda: self.chat_state(a)["name"] == "Fix the login" and self.chat_state(a)["busy"])
+            self.post("/api/chats/%s/text" % cid, {"text": "/title \u2733 Fix the login", "enter": True})
+        self.wait(lambda: self.chat_state(a)["name"] == "Fix the login")
         self.assertEqual(self.chat_state(b)["name"], "mine")
         for title in ("\u2733 Fix the logout", "\u2733 Claude Code"):  # the default title is none
             self.post("/api/chats/%s/text" % a, {"text": "/title " + title, "enter": True})
             self.wait(lambda: "GOT:/title " + title in self.screen(a))
-            self.wait(lambda: self.chat_state(a)["name"] == "Fix the logout" and not self.chat_state(a)["busy"])
+            self.wait(lambda: self.chat_state(a)["name"] == "Fix the logout")
         self.post("/api/chats/%s/stop" % a)
         self.assertEqual(self.chat_state(a)["name"], "Fix the logout")
         self.post("/api/chats/%s/rename" % a, {"name": "own"})
         self.post("/api/chats/%s/restart" % a)
         self.wait(lambda: len(self.calls()) == 3)
         self.assertRegex(self.calls()[2], r"--remote-control own$")
+
+    def test_busy(self):
+        a = self.chat(name="a")
+        for text, busy in (("\u273b Baked for 1s", False), ("\u273d Architecting\u2026", True), ("ready\u2026", False), ("auto mode on \u00b7 esc to interrupt", True)):
+            self.post("/api/chats/%s/text" % a, {"text": "/screen " + text, "enter": True})
+            self.wait(lambda: self.screen(a).startswith(text))
+            self.assertEqual(self.chat_state(a)["busy"], busy, text)
 
     def test_old_automatic_names_become_titles(self):
         a, b = self.chat(name="demo 24.12. 11:34"), self.chat(name="mine")

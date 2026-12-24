@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new middle number may also change existing behavior.
 
+## 0.2.1 - 2026-12-24
+
+### Fixed
+- Pausing a chat while Claude is working now really asks first. The check looked at the terminal title, which does not change during work.
+
 ## 0.2.0 - 2026-12-24
 
 ### Added
