@@ -37,8 +37,9 @@ li { display: flex; align-items: center; min-height: 66px; padding-right: 6px; }
 li .open { flex: 1; min-width: 0; align-self: stretch; justify-content: flex-start; gap: 13px; text-align: left; border: 0; border-radius: 0; background: none; padding: 10px 8px 10px 16px; }
 li .open:active { transform: none; background: var(--hover); }
 li .open > span:last-child { min-width: 0; }
-li .open b, li .open small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } li .open b { font-weight: 600; }
-.status { width: 22px; height: 22px; } .s-stopped { color: var(--muted); } li > .status { margin-left: 16px; } li > .status + .switch { padding-left: 13px; }
+li .open b, li .open small { display: block; overflow-wrap: anywhere; } li .open b { font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+li > .icon { flex: none; } li:has(> .open) { padding-right: 2px; }
+.status { width: 22px; height: 22px; } li .open .status { width: 13px; height: 13px; } li .open .s-failed.status { width: 17px; height: 17px; margin: 0 -2px; } .s-stopped { color: var(--muted); } li > .status { margin-left: 16px; } li > .status + .switch { padding-left: 13px; }
 .s-running { color: var(--ok); } .s-failed { color: var(--bad); }
 li:has(> .confirm) { flex-wrap: wrap; } .confirm { flex: 1 0 calc(100% - 14px); margin: 0 4px 10px 10px; background: var(--tint); font-weight: 600; }
 .switch { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 10px 8px 10px 16px; min-height: 64px; cursor: pointer; }
@@ -56,6 +57,8 @@ input:not([type=checkbox]), select, textarea { width: 100%; min-height: 48px; pa
 dialog { width: min(460px, calc(100vw - 24px)); padding: 22px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); color: var(--text); box-shadow: 0 20px 60px rgb(0 0 0 / .3); }
 dialog::backdrop { background: rgb(20 14 10 / .55); }
 #menuItems { display: grid; gap: 8px; margin: 16px 0 8px; } #menuItems button { min-height: 50px; } #menuItems .danger { color: var(--bad); }
+#menuInfo { margin-top: 4px; white-space: pre-line; overflow-wrap: anywhere; }
+#version { justify-self: center; padding: 10px; }
 #askText { margin-bottom: 14px; overflow-wrap: anywhere; }
 body:not([data-view=home]) #home, body:not([data-view=term]) #term, #placeholder { display: none; }
 #copyDialog { width: min(900px, calc(100vw - 16px)); max-height: calc(100dvh - 24px); padding: 14px; }
@@ -76,8 +79,14 @@ body:not([data-view=home]) #home, body:not([data-view=term]) #term, #placeholder
 #notice { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(20 17 15 / .72); }
 #notice .card { display: grid; justify-items: center; gap: 16px; width: min(340px, 100%); padding: 26px 22px 22px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 16px 50px rgb(0 0 0 / .4); }
 #notice b, #notice small { display: block; } #notice b { font-size: 1.1rem; } #notice button { width: 100%; min-height: 50px; } #noticeIcon { display: flex; } #noticeIcon .status { width: 34px; height: 34px; }
+/* paused: the history stays readable and scrolls under the message */
+#history { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px 90px; color: #e8e3df; color-scheme: dark; font: 13px/1.5 ClaudeboxMono, ClaudeboxSymbols, ui-monospace, Menlo, Consolas, monospace; }
+body:not(.paused) #history, .paused #frame, .paused #keys, .paused #composer { display: none; }
+#history p { max-width: 110ch; margin: 0 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; } #history .user { padding: 8px 12px; background: #302d2b; border-left: 3px solid var(--accent); border-radius: 4px 10px 10px 4px; }
+#history .tool { margin: -6px 0 10px; color: #aaa4a0; font-size: 12px; } #history a, #history code { color: #eb9a78; font: inherit; } #history .block { display: block; margin: 4px 0; padding: 8px 12px; background: #262423; border-radius: 8px; color: inherit; }
+#notice.see { background: rgb(20 17 15 / .45); } #notice.see, #notice.bar { pointer-events: none; } #notice .card { pointer-events: auto; }
 #notice.bar { inset: auto 0 0; padding: 10px; background: none; }
-#notice.bar .card { grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; width: min(520px, 100%); padding: 10px 10px 10px 16px; text-align: left; border-radius: 16px; } #notice.bar .status { width: 24px; height: 24px; } #notice.bar b { font-size: 1rem; } #notice.bar button { width: auto; min-height: 44px; }
+#notice.bar .card { grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; width: min(520px, 100%); padding: 10px 10px 10px 16px; text-align: left; border-radius: 16px; } #notice.bar .card > div { justify-self: start; } #notice.bar .status { width: 24px; height: 24px; } #notice.bar b { font-size: 1rem; } #notice.bar button { width: auto; min-height: 44px; }
 .spin { width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; }
 #keys { display: flex; gap: 5px; padding: 8px 8px 6px; overflow-x: auto; border-top: 1px solid var(--line); } #keys button { flex: 1 0 auto; min-width: 34px; padding: 0 5px; font-size: .875rem; border-radius: 10px; }
 #keys button:active, #menuItems button:active { background: var(--tint); }
@@ -101,7 +110,7 @@ body:not([data-view=home]) #home, body:not([data-view=term]) #term, #placeholder
 }
 /* wide screens: list on the left, terminal on the right */
 @media (min-width: 900px) {
-  body[data-view=home], body[data-view=term] { display: grid; grid-template-columns: minmax(330px, 24vw) 1fr; height: 100dvh; overflow: hidden; }
+  body[data-view=home], body[data-view=term] { display: grid; grid-template-columns: minmax(350px, 24vw) 1fr; height: 100dvh; overflow: hidden; }
   body[data-view=term] #home { display: grid; }
   #home { max-width: none; margin: 0; width: 100%; align-content: start; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; border-right: 1px solid var(--line); }
   #home li { min-height: 58px; } #home .current, #home .current .open:hover { background: var(--tint); }

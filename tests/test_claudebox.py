@@ -137,6 +137,58 @@ class Chats(Base):
         self.assertIn("--resume", self.calls()[1])
         self.assertNotIn("--remote-control", self.calls()[1])
 
+    def chat_state(self, cid):
+        return next(c for c in self.req("GET", "/api/state")[1]["chats"] if c["id"] == cid)
+
+    def test_title_comes_from_claude_unless_named(self):
+        a, b = self.chat(remote=True), self.chat(remote=True, name="mine")
+        self.assertRegex(self.calls()[0], r"--remote-control$")  # a name here would keep Claude Code from finding a title
+        self.assertRegex(self.calls()[1], r"--remote-control mine$")
+        self.assertEqual(self.chat_state(a)["name"], "")
+        for cid in (a, b):
+            self.post("/api/chats/%s/text" % cid, {"text": "/title \u2802 Fix the login", "enter": True})
+        self.wait(lambda: self.chat_state(a)["name"] == "Fix the login" and self.chat_state(a)["busy"])
+        self.assertEqual(self.chat_state(b)["name"], "mine")
+        for title in ("\u2733 Fix the logout", "\u2733 Claude Code"):  # the default title is none
+            self.post("/api/chats/%s/text" % a, {"text": "/title " + title, "enter": True})
+            self.wait(lambda: "GOT:/title " + title in self.screen(a))
+            self.wait(lambda: self.chat_state(a)["name"] == "Fix the logout" and not self.chat_state(a)["busy"])
+        self.post("/api/chats/%s/stop" % a)
+        self.assertEqual(self.chat_state(a)["name"], "Fix the logout")
+        self.post("/api/chats/%s/rename" % a, {"name": "own"})
+        self.post("/api/chats/%s/restart" % a)
+        self.wait(lambda: len(self.calls()) == 3)
+        self.assertRegex(self.calls()[2], r"--remote-control own$")
+
+    def test_old_automatic_names_become_titles(self):
+        a, b = self.chat(name="demo 24.12. 11:34"), self.chat(name="mine")
+        for c in self.deck.chats.values():
+            del c["named"]
+        self.deck.save()
+        deck = claudebox.Deck(claudebox.Config(self.env))
+        self.assertEqual([deck.chats[i]["named"] for i in (a, b)], [False, True])
+
+    def test_history(self):
+        a, sh = self.chat(name="a"), self.chat(kind="shell", name="sh")
+        rows = [{"type": "mode"}, {"type": "user", "message": {"content": "Hi <b>"}}, {"type": "user", "isMeta": True, "message": {"content": "meta"}},
+                {"type": "user", "message": {"content": "<command-name>/clear</command-name>"}}, {"type": "assistant", "isSidechain": True, "message": {"content": "side"}},
+                {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "Hello"}, {"type": "tool_use", "name": "Bash", "input": {"command": "ls\n -l"}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "secret"}, {"type": "text", "text": "<system-reminder>r</system-reminder> ok"}]}}, {"type": "user", "message": None}]
+        with open(os.path.join(self.tmp.name, ".claude/projects/x", self.deck.chats[a]["session"] + ".jsonl"), "w") as f:
+            f.write("\n".join(map(json.dumps, rows)) + "\nbroken{")
+        n = len(self.calls())
+        self.post("/api/chats/%s/stop" % a)
+        status, r = self.req("GET", "/api/chats/%s/history" % a)
+        self.assertEqual((status, r["more"]), (200, False))
+        self.assertEqual([(i["role"], i["text"]) for i in r["items"]], [("user", "Hi <b>"), ("assistant", "Hello"), ("tool", "Bash  ls -l"), ("user", "ok")])
+        self.assertEqual((self.status(a), len(self.calls())), ("stopped", n))  # reading starts nothing
+        self.assertEqual(self.req("GET", "/api/chats/%s/history" % sh)[1]["items"], [])
+        self.assertEqual(self.req("GET", "/api/chats/%s/history" % a, X_Proxy_Secret=None)[0], 403)
+
+    def test_version_has_release_notes(self):
+        with open(os.path.join(HERE, "..", "CHANGELOG.md"), encoding="utf-8") as f:
+            self.assertIn("\n## %s - " % claudebox.VERSION, f.read())
+
     def test_worktree(self):
         path = self.git_project()
         a, b = (self.chat(project="demo", name="Fix Ü bug", worktree=True) for _ in range(2))

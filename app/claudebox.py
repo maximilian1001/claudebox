@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("claudebox")
 
+VERSION = "0.2.0"  # a new number on main becomes a release, with the notes from CHANGELOG.md
+
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions")
 KEYS = {"Escape", "Tab", "BTab", "Up", "Down", "Left", "Right", "Enter", "C-c", "C-d", "PageUp", "PageDown", "BSpace"}
 ID_RE = re.compile(r"[0-9a-f]{8}")
@@ -33,7 +35,10 @@ URL_REPO_RE = re.compile(r"(https://|ssh://)[^\s]+|[A-Za-z0-9_.-]+@[A-Za-z0-9.-]
 OSC8_RE = re.compile(r"\x1b\]8;[^;\x1b\x07]*;(https?://[^\x1b\x07]+)")
 ESCAPE_RE = re.compile(r"\x1b\][^\x1b\x07]*(?:\x1b\\|\x07)|\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b[()][A-Z0-9]|[\x0e\x0f]")
 LINK_RE = re.compile(r"https?://[^\s<>\"'`│]+")
+AUTO_NAME_RE = re.compile(r".* \d\d\.\d\d\. \d\d:\d\d")
+REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 MAX_BODY = 256 * 1024
+HISTORY_BYTES, HISTORY_ITEMS = 8 * 1024 * 1024, 300
 COOKIE = "claudebox"
 SIGN_OFF = 6  # seconds; containers get 10 by default to stop
 TAKEN, RETRY_FOR = "69", 300  # exit code of Remote Control while its predecessor still counts as connected
@@ -145,6 +150,8 @@ class Deck:
         if os.path.exists(self.file):
             with open(self.file, encoding="utf-8") as f:
                 self.chats = {c["id"]: c for c in json.load(f)}
+        for c in self.chats.values():  # saved by a version that gave every chat a fixed name
+            c.setdefault("named", not AUTO_NAME_RE.fullmatch(c["name"]))
 
     # --- helpers
     def save(self):
@@ -209,8 +216,8 @@ class Deck:
     # --- state
     def state(self):
         panes = self.panes()
-        host = os.uname().nodename if hasattr(os, "uname") else ""
         with self.lock:
+            self.note_titles(panes)
             chats = []
             for c in self.chats.values():
                 p = panes.get("c-" + c["id"])
@@ -221,28 +228,33 @@ class Deck:
                     screen = self.tmux("capture-pane", "-p", "-J", "-t", "=c-%s:" % c["id"], check=False)
                     if screen.rstrip().endswith("(y/n)"):
                         status = "waiting"
-                title = p["title"] if p and p["title"] != host else ""
-                chats.append({**{k: c[k] for k in ("id", "kind", "name", "project", "mode", "remote", "branch", "created")},
-                              "status": status, "title": title, "activity": p["activity"] if p else c.get("stopped", 0)})
+                chats.append({**{k: c[k] for k in ("id", "kind", "project", "mode", "remote", "branch", "created")},
+                              "name": c["name"] if c["named"] else c.get("title", ""), "status": status,
+                              "busy": status == "running" and c["kind"] == "chat" and split_title(p["title"])[0], "activity": p["activity"] if p else c.get("stopped", 0)})
         chats.sort(key=lambda c: (c["status"] == "stopped", -c["created"]))
         projects = []
         for name in sorted(os.listdir(self.cfg.projects), key=str.lower):
             path = os.path.join(self.cfg.projects, name)
             if PROJECT_RE.fullmatch(name) and os.path.isdir(path):
                 projects.append({"name": name, "git": os.path.exists(os.path.join(path, ".git"))})
-        return {"title": self.cfg.title, "chats": chats, "projects": projects, "modes": MODES,
+        return {"title": self.cfg.title, "version": VERSION, "chats": chats, "projects": projects, "modes": MODES,
                 "defaults": {"mode": self.cfg.mode, "remote": self.cfg.remote},
                 "font": self.cfg.font, "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
 
+    def note_titles(self, panes):
+        """Claude Code names a conversation after its first message. Keep that name for the time the chat is paused."""
+        dirty = False
+        for c in self.chats.values():
+            pane = panes.get("c-" + c["id"])
+            title = split_title(pane["title"])[1] if pane and c["kind"] == "chat" else ""
+            if title and title != c.get("title"):
+                c["title"], dirty = title, True
+        if dirty:
+            self.save()
+
     # --- chats
-    def command(self, c):
-        if c["kind"] == "shell":
-            return ["bash", "-l"]
-        if c["kind"] == "server":
-            spawn = "worktree" if os.path.exists(os.path.join(c["cwd"], ".git")) else "same-dir"
-            return [self.cfg.claude, "remote-control", "--name", c["name"], "--spawn", spawn, "--capacity", str(self.cfg.capacity),
-                    "--permission-mode", c["mode"], "--no-create-session-in-dir"]
-        # /clear and /resume switch the session id inside a chat; the hook records the current one
+    def session(self, c):
+        """Session id and transcript file. /clear and /resume switch the id inside a chat; the hook records the current one."""
         sid = c["session"]
         try:
             with open(os.path.join(self.sessions, c["id"])) as f:
@@ -250,11 +262,37 @@ class Deck:
         except (OSError, ValueError):
             pass
         known = glob.glob(os.path.join(glob.escape(self.cfg.claude_config), "projects", "*", sid + ".jsonl"))
+        return sid, known[0] if known else ""
+
+    def history(self, cid):
+        """The conversation from the transcript, for reading while the chat is paused."""
+        c = self.chat(cid)
+        path = self.session(c)[1] if c["kind"] == "chat" else ""
+        if not path:
+            return {"items": [], "more": False}
+        with open(path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - HISTORY_BYTES))
+            lines = f.read().split(b"\n")
+        if size > HISTORY_BYTES:
+            lines = lines[1:]
+        items = [item for line in lines for item in transcript_items(line)]
+        return {"items": items[-HISTORY_ITEMS:], "more": size > HISTORY_BYTES or len(items) > HISTORY_ITEMS}
+
+    def command(self, c):
+        if c["kind"] == "shell":
+            return ["bash", "-l"]
+        if c["kind"] == "server":
+            spawn = "worktree" if os.path.exists(os.path.join(c["cwd"], ".git")) else "same-dir"
+            return [self.cfg.claude, "remote-control", "--name", c["name"], "--spawn", spawn, "--capacity", str(self.cfg.capacity),
+                    "--permission-mode", c["mode"], "--no-create-session-in-dir"]
+        sid, known = self.session(c)
         hook = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": self.cfg.hook}]}]}}
         cmd = [self.cfg.claude, "--resume" if known else "--session-id", sid, "--permission-mode", c["mode"],
                "--settings", json.dumps(hook)]
         if c["remote"]:
-            cmd += ["--remote-control", c["name"]]
+            # a name given here is final, without one Claude Code finds a title itself
+            cmd += ["--remote-control"] + ([c["name"]] if c["named"] else [])
         return cmd
 
     def end_servers(self, chats):
@@ -303,11 +341,12 @@ class Deck:
                             self.save()
                         return {"id": c["id"]}
             cid = secrets.token_hex(4)
-            name = clean_name(body.get("name")) or (project or "shell") + ("" if kind == "server" else " " + time.strftime("%d.%m. %H:%M"))
+            given = clean_name(body.get("name"))
+            name = given or (project or "shell") + ("" if kind == "server" else " " + time.strftime("%d.%m. %H:%M"))
             branch = ""
             if kind == "chat" and body.get("worktree"):
                 cwd, branch = self.add_worktree(cwd, name, cid)
-            c = {"id": cid, "kind": kind, "name": name, "project": project, "cwd": cwd, "branch": branch, "mode": mode,
+            c = {"id": cid, "kind": kind, "name": name, "named": bool(given) or kind != "chat", "project": project, "cwd": cwd, "branch": branch, "mode": mode,
                  "remote": kind == "server" or (kind == "chat" and bool(body.get("remote"))),
                  "session": str(uuid.uuid4()), "created": int(time.time()), "wanted": True}
             self.launch(c)
@@ -365,7 +404,7 @@ class Deck:
             c["remote"] = on
             if self.is_live(cid):
                 if on:  # keeps the running conversation untouched
-                    self.type_text(cid, "/remote-control " + c["name"], True)
+                    self.type_text(cid, ("/remote-control " + (c["name"] if c["named"] else "")).strip(), True)
                 else:
                     self.launch(c)
             self.save()
@@ -376,7 +415,7 @@ class Deck:
             name = clean_name(name)
             if not name:
                 raise UserError("bad_name")
-            self.chat(cid)["name"] = name
+            self.chat(cid).update(name=name, named=True)
             self.save()
             return {}
 
@@ -492,10 +531,40 @@ class Deck:
                         if c.get("wanted") and "c-" + c["id"] not in panes:
                             c["wanted"], c["stopped"], dirty = False, int(time.time()), True
                     self.reconnect(panes)
+                    self.note_titles(panes)
                     if dirty:
                         self.save()
             except Exception:
                 log.exception("watch")
+
+
+def split_title(title):
+    """Claude Code puts a symbol in front of the terminal title: a star while it waits, an animation while it works."""
+    m = re.fullmatch(r"([^\w\s])\ufe0f?\s+(.+)", title)
+    if not m:
+        return False, ""
+    text = clean_name(m.group(2))
+    return m.group(1) != "\u2733", "" if text.lower() == "claude code" else text
+
+
+def transcript_items(line):
+    try:
+        d = json.loads(line)
+        role, content = d["type"], d["message"]["content"]
+    except (ValueError, KeyError, TypeError):
+        return
+    if role not in ("user", "assistant") or any(d.get(k) for k in ("isSidechain", "isMeta", "isCompactSummary")):
+        return
+    for block in [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else ():
+        kind = block.get("type") if isinstance(block, dict) else ""
+        if kind == "text":
+            text = REMINDER_RE.sub("", str(block.get("text") or "")).strip()
+            if text and not text.startswith(("<command-", "<local-command-", "<task-notification")):
+                yield {"role": role, "text": text}
+        elif kind == "tool_use" and role == "assistant":
+            given = block.get("input") if isinstance(block.get("input"), dict) else {}
+            about = next((given[k] for k in ("description", "file_path", "command", "pattern", "query", "url") if isinstance(given.get(k), str)), "")
+            yield {"role": "tool", "text": (str(block.get("name") or "") + "  " + " ".join(about.split())[:160]).strip()}
 
 
 def find_links(raw, plain, width):
@@ -558,12 +627,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self.auth.ok(self.headers):
                 return self.send(401, {"error": "login"})
             return self.send(200, self.deck.state())
-        m = re.fullmatch(r"/api/chats/([0-9a-f]{8})/text", path)
+        m = re.fullmatch(r"/api/chats/([0-9a-f]{8})/(text|history)", path)
         if m:
             if not self.auth.ok(self.headers):
                 return self.send(401, {"error": "login"})
             try:
-                return self.send(200, self.deck.text(m.group(1)))
+                return self.send(200, getattr(self.deck, m.group(2))(m.group(1)))
             except UserError as e:
                 return self.send(e.status, {"error": e.code, "detail": e.detail})
         # static files hold no private data, so the login page can use them

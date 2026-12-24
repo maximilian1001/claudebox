@@ -37,6 +37,7 @@ claudebox puts it into a container on a machine that is always on, with a web pa
 </table>
 
 - 📱 **Claude app, too.** With [Remote Control](https://code.claude.com/docs/en/remote-control), chats show up in the Claude app and on claude.ai/code. Flip the switch of a project to start new chats for it right from the app.
+- ⏯️ **Pause and resume.** One click frees the memory of a chat you do not need right now. You can still read its history, and one more click continues it.
 - 🔁 **Survives restarts.** After a restart of the container, chats come back with their history. If the connection drops, the page reconnects by itself.
 - 🐳 **Docker inside.** Sessions can build and run containers in a separate Docker-in-Docker container, without access to the Docker of your host.
 - 👀 **Claude can see its work.** Headless Chromium with Playwright is on board, so it can open the page it just built and take a screenshot.
@@ -144,6 +145,8 @@ The image contains the Docker CLI, not a daemon. The daemon runs in a second con
 - Run only one instance per home volume.
 
 ## Development
+
+Every change that reaches users gets a new version: raise `VERSION` in `app/claudebox.py` and describe the change in [`CHANGELOG.md`](CHANGELOG.md). Once that is on `main` and the tests pass, GitHub Actions publishes the image, the tag and the [release](https://github.com/maximilian1001/claudebox/releases). The middle number goes up for new features, the last one for fixes.
 
 `python3 -m unittest discover tests` needs Linux with tmux and git. A fake `claude` is used, so no account is needed.
 
