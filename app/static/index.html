@@ -37,6 +37,7 @@
   <section>
     <div class="row"><h2 data-t="projects"></h2><button id="addProject" class="quiet" data-t="addProject"></button></div>
     <p class="muted" data-t="projectsHint"></p>
+    <ul id="clones"></ul>
     <ul id="projects"></ul>
     <button id="shell" class="big"><svg class="i" aria-hidden="true"><use href="#i-shell"/></svg><span data-t="openShell"></span></button>
   </section>
@@ -77,6 +78,7 @@
   <h2 data-t="newChat"></h2>
   <label><span data-t="project"></span><select id="nProject"></select></label>
   <label><span data-t="name"></span><input id="nName" maxlength="60" data-tp="optional"></label>
+  <div class="pair"><label><span data-t="model"></span><select id="nModel"></select></label><label><span data-t="effort"></span><select id="nEffort"></select></label></div>
   <label><span data-t="mode"></span><select id="nMode"></select></label>
   <label class="check"><input type="checkbox" id="nRemote"><span><b data-t="remote"></b><small data-t="remoteHint"></small></span></label>
   <label class="check" id="nWorktreeRow"><input type="checkbox" id="nWorktree"><span><b data-t="worktree"></b><small data-t="worktreeHint"></small></span></label>

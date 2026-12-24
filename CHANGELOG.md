@@ -2,6 +2,21 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new middle number may also change existing behavior.
 
+## 0.3.0 - 2026-12-24
+
+### Added
+- Cloning a repository shows its progress in the project list: step, percent, size and speed. It can be cancelled, and a failed attempt says why and can be repeated.
+- Model and effort can be chosen for every new chat. The defaults are Opus and medium, `CLAUDEBOX_DEFAULT_MODEL` and `CLAUDEBOX_DEFAULT_EFFORT` change them.
+- A clone that a container restart cuts off starts again by itself.
+
+### Changed
+- Cloning runs in the background and no longer stops after ten minutes. Closing the page does not matter.
+
+### Fixed
+- New chats no longer start with an unexpected model. Claude Code remembers a `/model` from any chat as the default for all later ones, so claudebox now always passes the model. A changed model stays with its chat, also after pausing.
+- A project is only offered for chats when its clone is complete. Before, a chat started too early failed with "needs a first commit".
+- The own working copy is no longer offered for projects without a commit, where it cannot work. For such projects, chats started from the Claude app run in the project folder.
+
 ## 0.2.1 - 2026-12-24
 
 ### Fixed

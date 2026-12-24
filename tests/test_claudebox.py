@@ -1,12 +1,14 @@
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,8 +91,11 @@ class Base(unittest.TestCase):
     def git_project(self):
         name = self.post("/api/projects", {"name": "demo"})["name"]
         path = os.path.join(self.tmp.name, "projects", name)
-        subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        self.git_commit(path)
         return path
+
+    def git_commit(self, path):
+        subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
 
 
 class Chats(Base):
@@ -212,10 +217,120 @@ class Chats(Base):
         status, r = self.req("POST", "/api/chats", {"project": "fresh", "worktree": True})
         self.assertEqual((status, r["error"]), (409, "no_commit"))
 
+    def slow_git(self):
+        """A git whose clone reports progress, waits for the file "go" and then clones a real local repository."""
+        source, tools = os.path.join(self.tmp.name, "source"), os.path.join(self.tmp.name, "tools")
+        real = shutil.which("git")
+        subprocess.run([real, "init", "-q", source], check=True)
+        subprocess.run([real, "-C", source, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        os.mkdir(tools)
+        with open(os.path.join(tools, "git"), "w") as f:
+            f.write('''#!/bin/bash
+[ "$1" = clone ] || exec %s "$@"
+printf 'Cloning into x...\\nReceiving objects:  10%% (1/10)\\rReceiving objects:  50%% (5/10), 1.50 MiB | 2.00 MiB/s\\rReceiving objects:  50%% (5/10), 1.50 MiB | 2.00 MiB/s\\r' >&2
+mkdir "${@: -1}"
+while [ ! -e "%s/go" ]; do sleep 0.05; done
+rmdir "${@: -1}"
+exec %s clone "%s" "${@: -1}"
+''' % (real, self.tmp.name, real, source))
+        os.chmod(os.path.join(tools, "git"), 0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = tools + ":" + old
+        self.addCleanup(os.environ.update, PATH=old)
+
+    def clones(self):
+        return self.req("GET", "/api/state")[1]["clones"]
+
+    def test_clone_progress(self):
+        self.slow_git()
+        self.assertEqual(self.post("/api/projects", {"repo": "someone/thing"}), {"name": "thing", "cloning": True})
+        self.wait(lambda: self.clones()[0]["percent"] == 40)
+        c = self.clones()[0]
+        self.assertEqual((c["step"], c["size"], c["speed"], c["error"]), ("receive", "1.50 MiB", "2.00 MiB/s", ""))
+        self.assertEqual(self.req("GET", "/api/state")[1]["projects"], [])
+        self.assertEqual(self.req("POST", "/api/chats", {"project": "thing"})[0], 404)
+        self.assertEqual(self.req("POST", "/api/projects", {"repo": "someone/thing"})[0], 409)
+        lists, listdir = [], os.listdir
+        def slow_listdir(path):  # gives the clone time to finish while state() is reading
+            names = listdir(path)
+            if threading.current_thread() is not threading.main_thread():
+                time.sleep(0.3)
+            return names
+        open(os.path.join(self.tmp.name, "go"), "w").close()
+        with unittest.mock.patch.object(claudebox.os, "listdir", slow_listdir):
+            while not lists or lists[-1][0]:
+                s = self.req("GET", "/api/state")[1]
+                lists.append(([c["name"] for c in s["clones"]], [p["name"] for p in s["projects"]]))
+        self.assertTrue(all(sorted(c + p) == ["thing"] for c, p in lists), lists)
+        self.assertEqual(self.req("GET", "/api/state")[1]["projects"], [{"name": "thing", "git": True}])
+        self.assertEqual(os.listdir(os.path.join(self.tmp.name, "projects")), ["thing"])
+        self.chat(project="thing", worktree=True)
+
+    def test_clone_cancel(self):
+        self.slow_git()
+        self.post("/api/projects", {"repo": "someone/thing"})
+        self.wait(lambda: self.clones()[0]["percent"] == 40)
+        proc = self.deck.clones["thing"]["proc"]
+        self.post("/api/clones/thing/cancel")
+        self.assertEqual(self.clones(), [])
+        self.wait(lambda: proc.poll() is not None and os.listdir(os.path.join(self.tmp.name, "projects")) == [])
+        self.assertEqual(self.req("POST", "/api/clones/thing/cancel")[0], 404)
+
+    def test_clone_fails_and_retries(self):
+        self.post("/api/projects", {"repo": "https://user:geheim@127.0.0.1:1/thing.git"})
+        self.wait(lambda: self.clones()[0]["error"])
+        self.assertEqual(self.clones()[0]["error"], "git_failed")
+        self.assertIn("127.0.0.1", self.clones()[0]["detail"])
+        self.assertNotIn("geheim", json.dumps(self.clones()))
+        self.slow_git()
+        open(os.path.join(self.tmp.name, "go"), "w").close()
+        self.post("/api/clones/thing/retry")
+        self.wait(lambda: [p["name"] for p in self.req("GET", "/api/state")[1]["projects"]] == ["thing"])
+
+    def test_clone_restarts_after_container_restart(self):
+        self.slow_git()
+        old = os.path.join(self.tmp.name, "projects", ".cloning-thing-0123abcd")
+        subprocess.run(["git", "init", "-q", old], check=True)
+        subprocess.run(["git", "-C", old, "remote", "add", "origin", "https://example.com/thing.git"], check=True)
+        open(os.path.join(self.tmp.name, "go"), "w").close()
+        self.deck.restore()
+        self.wait(lambda: os.listdir(os.path.join(self.tmp.name, "projects")) == ["thing"] and not self.clones())
+
+    def test_model(self):
+        a = self.chat()
+        self.assertIn("--model opus --effort medium", self.calls()[-1])
+        self.chat(model="", effort="")
+        self.assertNotIn("--model", self.calls()[-1])
+        self.assertNotIn("--effort", self.calls()[-1])
+        self.chat(model="sonnet", effort="high")
+        self.assertIn("--model sonnet --effort high", self.calls()[-1])
+        path = os.path.join(self.tmp.name, ".claude/projects/x", self.deck.chats[a]["session"] + ".jsonl")
+        for used, effort, expected in (("claude-opus-5-6", "high", "--model opus --effort high"), ("claude-haiku-5-5", None, "--model claude-haiku-5-5 --effort medium")):
+            with open(path, "a") as f:
+                f.write(json.dumps({"type": "assistant", "effort": effort, "message": {"model": used}}) + "\n")
+                f.write(json.dumps({"type": "assistant", "isSidechain": True, "message": {"model": "claude-sonnet-5-6"}}) + "\n")
+                f.write(json.dumps({"type": "assistant", "message": {"model": "<synthetic>"}}) + "\n")
+            n = len(self.calls())
+            self.post("/api/chats/%s/restart" % a)
+            self.wait(lambda: len(self.calls()) > n)
+            self.assertIn(expected, self.calls()[-1])
+        for bad in ({"model": "-x"}, {"model": "a b"}, {"model": 1}, {"effort": "huge"}):
+            self.assertEqual(self.req("POST", "/api/chats", bad)[1]["error"], "bad_model")
+
+    def test_project_without_commit(self):
+        self.post("/api/projects", {"name": "fresh"})
+        self.assertEqual(self.req("GET", "/api/state")[1]["projects"], [{"name": "fresh", "git": False}])
+        a = self.chat(kind="server", project="fresh")
+        self.assertIn("--spawn same-dir", self.calls()[-1])
+        self.post("/api/chats/%s/stop" % a)
+        self.git_commit(os.path.join(self.tmp.name, "projects", "fresh"))
+        self.assertEqual(self.req("GET", "/api/state")[1]["projects"], [{"name": "fresh", "git": True}])
+
     def test_server_once_per_project(self):
         self.git_project()
         a = self.chat(kind="server", project="demo", name="demo")
         self.assertEqual(self.post("/api/chats", {"kind": "server", "project": "demo"})["id"], a)
+        self.assertIn("ANTHROPIC_MODEL=opus", self.deck.tmux("show-environment", "-t", "=c-" + a))
         self.assertRegex(self.calls()[0], r"^remote-control --name demo --spawn worktree --capacity 8 --permission-mode auto")
 
     def test_server_waits_for_confirmation(self):

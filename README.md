@@ -37,6 +37,7 @@ claudebox puts it into a container on a machine that is always on, with a web pa
 </table>
 
 - 📱 **Claude app, too.** With [Remote Control](https://code.claude.com/docs/en/remote-control), chats show up in the Claude app and on claude.ai/code. Flip the switch of a project to start new chats for it right from the app.
+- 📦 **Projects in one step.** Paste a GitHub address and watch the clone progress. The project is ready for chats as soon as it is complete.
 - ⏯️ **Pause and resume.** One click frees the memory of a chat you do not need right now. You can still read its history, and one more click continues it.
 - 🔁 **Survives restarts.** After a restart of the container, chats come back with their history. If the connection drops, the page reconnects by itself.
 - 🐳 **Docker inside.** Sessions can build and run containers in a separate Docker-in-Docker container, without access to the Docker of your host.
@@ -116,6 +117,8 @@ Values marked * can also be read from a file with the suffix `_FILE`.
 |---|---|---|
 | `CLAUDEBOX_PASSWORD`* | | Password, at least 12 characters |
 | `CLAUDEBOX_PROXY_SECRET`* | | Shared secret for `proxy`, at least 12 characters |
+| `CLAUDEBOX_DEFAULT_MODEL` | `opus` | Model chosen for new chats: an alias like `fable`, `opus`, `sonnet` or `haiku`, or a full name. Empty leaves it to Claude Code |
+| `CLAUDEBOX_DEFAULT_EFFORT` | `medium` | `low`, `medium`, `high`, `xhigh`, `max`, or empty to leave it to Claude Code |
 | `CLAUDEBOX_DEFAULT_MODE` | `auto` | `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions` |
 | `CLAUDEBOX_DEFAULT_REMOTE_CONTROL` | `1` | Preselect Remote Control for new chats |
 | `CLAUDEBOX_REMOTE_CAPACITY` | `8` | Parallel chats per project started from the Claude app |

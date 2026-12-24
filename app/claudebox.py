@@ -24,9 +24,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("claudebox")
 
-VERSION = "0.2.1"  # a new number on main becomes a release, with the notes from CHANGELOG.md
+VERSION = "0.3.0"  # a new number on main becomes a release, with the notes from CHANGELOG.md
 
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions")
+MODELS = ("fable", "opus", "sonnet", "haiku")  # aliases of Claude Code, always the latest of its kind
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}")
 KEYS = {"Escape", "Tab", "BTab", "Up", "Down", "Left", "Right", "Enter", "C-c", "C-d", "PageUp", "PageDown", "BSpace"}
 ID_RE = re.compile(r"[0-9a-f]{8}")
 PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
@@ -38,6 +41,11 @@ LINK_RE = re.compile(r"https?://[^\s<>\"'`│]+")
 AUTO_NAME_RE = re.compile(r".* \d\d\.\d\d\. \d\d:\d\d")
 REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 BUSY_RE = re.compile(r"^\s*[\u00b7\u2722\u2733\u2736\u273b\u273d*] \S.*\u2026|esc to interrupt", re.M)  # the line Claude Code shows while it works
+# what "git clone --progress" prints: step for the page, where it starts on the bar, how much of the bar it takes
+CLONE_STEPS = {"Receiving objects": ("receive", 0, 80), "Resolving deltas": ("resolve", 80, 10), "Updating files": ("files", 90, 10), "Filtering content": ("files", 90, 10)}
+CLONE_RE = re.compile(r"(%s):\s+(\d+)%%(?:[^,]*, ([\d.]+ (?:[KMGT]iB|bytes))(?: \| ([\d.]+ (?:[KMGT]iB|bytes)/s))?)?" % "|".join(CLONE_STEPS))
+CLONE_TMP = ".cloning-"  # hidden, so an unfinished clone is never offered as a project
+NO_ACCESS_RE = re.compile(r"could not read Username|Authentication failed|Permission denied|not found|returned error: 40[134]", re.I)
 MAX_BODY = 256 * 1024
 HISTORY_BYTES, HISTORY_ITEMS = 8 * 1024 * 1024, 300
 COOKIE = "claudebox"
@@ -73,11 +81,17 @@ class Config:
         self.tmux_socket = env.get("CLAUDEBOX_TMUX_SOCKET", "claudebox")
         self.hook = env.get("CLAUDEBOX_SESSION_HOOK", "claudebox-session-hook")
         self.mode = env.get("CLAUDEBOX_DEFAULT_MODE", "auto")
+        self.model = env.get("CLAUDEBOX_DEFAULT_MODEL", "opus").strip()
+        self.effort = env.get("CLAUDEBOX_DEFAULT_EFFORT", "medium").strip()
         self.remote = flag(env.get("CLAUDEBOX_DEFAULT_REMOTE_CONTROL", "1"))
         self.font = int(env.get("CLAUDEBOX_FONT_SIZE", "13"))
         self.capacity = int(env.get("CLAUDEBOX_REMOTE_CAPACITY", "8"))
         if self.mode not in MODES:
             raise SystemExit("CLAUDEBOX_DEFAULT_MODE must be one of: " + ", ".join(MODES))
+        if self.model and not MODEL_RE.fullmatch(self.model):
+            raise SystemExit("CLAUDEBOX_DEFAULT_MODEL is not a model name")
+        if self.effort and self.effort not in EFFORTS:
+            raise SystemExit("CLAUDEBOX_DEFAULT_EFFORT must be empty or one of: " + ", ".join(EFFORTS))
         self.auth = env.get("CLAUDEBOX_AUTH", "password")
         self.secret = ""
         if self.auth in ("password", "proxy"):
@@ -141,6 +155,8 @@ class Deck:
     def __init__(self, cfg):
         self.cfg = cfg
         self.lock = threading.RLock()
+        self.clones = {}  # running and failed clones by project name
+        self.committed = set()  # projects known to have a commit, so state() does not ask Git every time
         self.taken = {}  # Remote Control servers that wait for their predecessor to time out
         self.sessions = os.path.join(cfg.state, "sessions")
         for d in (cfg.projects, cfg.state, self.sessions):
@@ -179,6 +195,15 @@ class Deck:
         if not os.path.isdir(path):
             raise UserError("no_project", 404)
         return path
+
+    def has_commit(self, path):
+        try:
+            key = (path, os.stat(os.path.join(path, ".git")).st_ino)
+        except OSError:
+            return False
+        if key not in self.committed and self.git(path, "rev-parse", "--verify", "-q", "HEAD").returncode == 0:
+            self.committed.add(key)
+        return key in self.committed
 
     def chat(self, cid):
         if not ID_RE.fullmatch(cid) or cid not in self.chats:
@@ -234,12 +259,16 @@ class Deck:
                               "busy": status == "running" and c["kind"] == "chat" and self.is_busy(c["id"]), "activity": p["activity"] if p else c.get("stopped", 0)})
         chats.sort(key=lambda c: (c["status"] == "stopped", -c["created"]))
         projects = []
-        for name in sorted(os.listdir(self.cfg.projects), key=str.lower):
+        with self.lock:  # both at once, so a clone that just finished is never missing from both lists
+            names = sorted(os.listdir(self.cfg.projects), key=str.lower)
+            clones = [{k: j[k] for k in ("name", "step", "percent", "size", "speed", "error", "detail")} for j in self.clones.values()]
+        for name in names:
             path = os.path.join(self.cfg.projects, name)
             if PROJECT_RE.fullmatch(name) and os.path.isdir(path):
-                projects.append({"name": name, "git": os.path.exists(os.path.join(path, ".git"))})
-        return {"title": self.cfg.title, "version": VERSION, "chats": chats, "projects": projects, "modes": MODES,
-                "defaults": {"mode": self.cfg.mode, "remote": self.cfg.remote},
+                projects.append({"name": name, "git": self.has_commit(path)})  # working copies need a commit
+        return {"title": self.cfg.title, "version": VERSION, "chats": chats, "projects": projects, "clones": clones, "modes": MODES,
+                "models": list(dict.fromkeys(MODELS + ((self.cfg.model,) if self.cfg.model else ()))), "efforts": EFFORTS,
+                "defaults": {"mode": self.cfg.mode, "model": self.cfg.model, "effort": self.cfg.effort, "remote": self.cfg.remote},
                 "font": self.cfg.font, "claude": shutil.which(self.cfg.claude) is not None, "logout": self.cfg.auth == "password"}
 
     def is_busy(self, cid):
@@ -269,6 +298,21 @@ class Deck:
         known = glob.glob(os.path.join(glob.escape(self.cfg.claude_config), "projects", "*", sid + ".jsonl"))
         return sid, known[0] if known else ""
 
+    def last_used(self, path):
+        """Model and effort of the last answer, so that a change made inside the chat survives a restart."""
+        model = effort = ""
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - HISTORY_BYTES))
+            for line in f:
+                try:
+                    d = json.loads(line)
+                    name = d["message"]["model"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if isinstance(name, str) and MODEL_RE.fullmatch(name) and not d.get("isSidechain"):
+                    model, effort = name, d.get("effort") if d.get("effort") in EFFORTS else ""
+        return model, effort
+
     def history(self, cid):
         """The conversation from the transcript, for reading while the chat is paused."""
         c = self.chat(cid)
@@ -288,13 +332,21 @@ class Deck:
         if c["kind"] == "shell":
             return ["bash", "-l"]
         if c["kind"] == "server":
-            spawn = "worktree" if os.path.exists(os.path.join(c["cwd"], ".git")) else "same-dir"
+            spawn = "worktree" if self.has_commit(c["cwd"]) else "same-dir"
             return [self.cfg.claude, "remote-control", "--name", c["name"], "--spawn", spawn, "--capacity", str(self.cfg.capacity),
                     "--permission-mode", c["mode"], "--no-create-session-in-dir"]
         sid, known = self.session(c)
         hook = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": self.cfg.hook}]}]}}
         cmd = [self.cfg.claude, "--resume" if known else "--session-id", sid, "--permission-mode", c["mode"],
                "--settings", json.dumps(hook)]
+        # always explicit: a /model in any chat becomes the default of Claude Code for all new ones
+        model, effort = c.get("model", ""), c.get("effort", "")
+        if known:
+            used, used_effort = self.last_used(known)
+            if used and not (model and model.split("[")[0] in used):  # still the chosen one: keep the alias
+                model = used
+            effort = used_effort or effort
+        cmd += (["--model", model] if model else []) + (["--effort", effort] if effort else [])
         if c["remote"]:
             # a name given here is final, without one Claude Code finds a title itself
             cmd += ["--remote-control"] + ([c["name"]] if c["named"] else [])
@@ -322,8 +374,9 @@ class Deck:
         self.forget_exit(c["id"])
         # tmux runs a multi-argument command directly; the constant sh wrapper only records the exit code
         wrapper = ["sh", "-c", '"$@"; code=$?; echo $code > "$0"; exit $code', os.path.join(self.sessions, c["id"] + ".exit")]
+        env = ["-e", "ANTHROPIC_MODEL=" + self.cfg.model] if c["kind"] == "server" and self.cfg.model else []  # it has no option for the model
         self.tmux("new-session", "-d", "-s", "c-" + c["id"], "-x", "100", "-y", "32", "-c", c["cwd"],
-                  "-e", "CLAUDEBOX_CHAT_ID=" + c["id"], "-e", "CLAUDEBOX_SESSIONS_DIR=" + self.sessions, "--", *wrapper, *self.command(c))
+                  "-e", "CLAUDEBOX_CHAT_ID=" + c["id"], "-e", "CLAUDEBOX_SESSIONS_DIR=" + self.sessions, *env, "--", *wrapper, *self.command(c))
         c["wanted"] = True
 
     def create(self, body):
@@ -333,6 +386,9 @@ class Deck:
         mode = body.get("mode") or self.cfg.mode
         if mode not in MODES:
             raise UserError("bad_mode")
+        model, effort = body.get("model", self.cfg.model), body.get("effort", self.cfg.effort)
+        if not isinstance(model, str) or (model and not MODEL_RE.fullmatch(model)) or (effort and effort not in EFFORTS):
+            raise UserError("bad_model")
         project = body.get("project") or ""
         cwd = self.project_dir(project) if project else self.cfg.projects
         if kind == "server" and not project:
@@ -351,7 +407,7 @@ class Deck:
             branch = ""
             if kind == "chat" and body.get("worktree"):
                 cwd, branch = self.add_worktree(cwd, name, cid)
-            c = {"id": cid, "kind": kind, "name": name, "named": bool(given) or kind != "chat", "project": project, "cwd": cwd, "branch": branch, "mode": mode,
+            c = {"id": cid, "kind": kind, "name": name, "named": bool(given) or kind != "chat", "project": project, "cwd": cwd, "branch": branch, "mode": mode, "model": model, "effort": effort,
                  "remote": kind == "server" or (kind == "chat" and bool(body.get("remote"))),
                  "session": str(uuid.uuid4()), "created": int(time.time()), "wanted": True}
             self.launch(c)
@@ -495,18 +551,108 @@ class Deck:
         if not PROJECT_RE.fullmatch(name):
             raise UserError("bad_project")
         path = os.path.join(self.cfg.projects, name)
-        if os.path.exists(path):
-            raise UserError("project_exists", 409)
-        if repo:
-            r = self.git(self.cfg.projects, "clone", "--", repo, path, timeout=600)
-        else:
+        with self.lock:
+            if os.path.exists(path) or not self.clones.get(name, {"error": "x"})["error"]:
+                raise UserError("project_exists", 409)
+            self.clones.pop(name, None)  # a failed attempt
+            if repo:
+                self.start_clone(name, repo)
+                return {"name": name, "cloning": True}
             r = self.git(self.cfg.projects, "init", "-b", "main", path)
         if r.returncode:
             raise UserError("git_failed", 409, r.stderr.strip()[-300:])
-        return {"name": name}
+        return {"name": name, "cloning": False}
+
+    # --- clones: in the background, into a hidden folder that gets its real name when it is complete
+    def start_clone(self, name, repo):
+        job = {"name": name, "repo": repo, "step": "connect", "percent": 0, "size": "", "speed": "", "error": "", "detail": "", "proc": None, "cancelled": False}
+        self.clones[name] = job
+        threading.Thread(target=self.run_clone, args=(job,), daemon=True).start()
+
+    def run_clone(self, job):
+        tmp = os.path.join(self.cfg.projects, "%s%s-%s" % (CLONE_TMP, job["name"], secrets.token_hex(4)))
+        error, detail = "", ""
+        try:
+            # no terminal, so nothing can ask for a password; a stalled HTTP transfer ends after two minutes
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C.UTF-8", LANGUAGE="", GIT_HTTP_LOW_SPEED_LIMIT="1", GIT_HTTP_LOW_SPEED_TIME="120")
+            proc = subprocess.Popen(["git", "clone", "--progress", "--", job["repo"], tmp], cwd=self.cfg.projects, env=env, start_new_session=True,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+            with self.lock:
+                job["proc"] = proc
+                if job["cancelled"]:
+                    self.end_clone(job)
+            messages = []
+            with proc.stderr:
+                for line in proc.stderr:  # text mode also splits at the carriage returns between two progress updates
+                    if not self.note_progress(job, line) and line.strip():
+                        messages = messages[-9:] + [re.sub(r"//[^/@\s]+@", "//", line.strip())]  # no credentials from the address
+            if proc.wait():
+                error = "no_access" if NO_ACCESS_RE.search("\n".join(messages)) else "git_failed"
+                detail = next((m for m in reversed(messages) if m.startswith(("fatal:", "error:"))), messages[-1] if messages else "")[-300:]
+        except Exception as e:
+            log.exception("clone %s", job["name"])
+            error, detail = "git_failed", str(e)
+        with self.lock:
+            if not error and not job["cancelled"]:
+                path = os.path.join(self.cfg.projects, job["name"])
+                try:
+                    if os.path.exists(path):
+                        error = "project_exists"
+                    else:
+                        os.rename(tmp, path)
+                except OSError as e:
+                    error, detail = "git_failed", str(e)
+            if job["cancelled"] or not error:
+                if self.clones.get(job["name"]) is job:
+                    del self.clones[job["name"]]
+            else:
+                job["error"], job["detail"] = error, detail
+                log.warning("clone %s: %s", job["name"], detail or error)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    def note_progress(self, job, line):
+        m = CLONE_RE.search(line)
+        if m:
+            step, start, share = CLONE_STEPS[m.group(1)]
+            with self.lock:
+                job.update(step=step, percent=max(job["percent"], start + int(m.group(2)) * share // 100), size=m.group(3) or "", speed=m.group(4) or "")
+        return m or re.match(r"(remote: )?[A-Z][a-z]+ objects:|Cloning into|remote: Total ", line)
+
+    def end_clone(self, job):
+        if job["proc"] and job["proc"].poll() is None:
+            try:
+                os.killpg(job["proc"].pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    def clone_action(self, name, action):
+        with self.lock:
+            job = self.clones.get(name)
+            if not job:
+                raise UserError("no_project", 404)
+            if action == "retry" and job["error"]:
+                self.start_clone(name, job["repo"])
+            elif action == "cancel":  # also dismisses a failed one
+                job["cancelled"] = True
+                del self.clones[name]
+                self.end_clone(job)
+        return {}
+
+    def restore_clones(self):
+        """Clones that a container restart cut off start again from the beginning."""
+        for entry in sorted(os.listdir(self.cfg.projects)):
+            m = re.fullmatch(re.escape(CLONE_TMP) + "(.+)-[0-9a-f]{8}", entry)
+            if m and PROJECT_RE.fullmatch(m.group(1)):
+                old, name = os.path.join(self.cfg.projects, entry), m.group(1)
+                repo = self.git(old, "config", "--file", os.path.join(old, ".git", "config"), "remote.origin.url").stdout.strip()
+                threading.Thread(target=shutil.rmtree, args=(old, True), daemon=True).start()
+                with self.lock:
+                    if repo and name not in self.clones and not os.path.exists(os.path.join(self.cfg.projects, name)):
+                        self.start_clone(name, repo)
 
     def restore(self):
         """After a container restart: reopen everything that was running."""
+        self.restore_clones()
         panes = self.panes()
         for c in list(self.chats.values()):
             if c.get("wanted") and "c-" + c["id"] not in panes:
@@ -696,6 +842,9 @@ class Handler(BaseHTTPRequestHandler):
             return d.create(body)
         if path == "/api/projects":
             return d.add_project(body)
+        m = re.fullmatch(r"/api/clones/([^/]+)/(retry|cancel)", path)
+        if m:
+            return d.clone_action(*m.groups())
         m = re.fullmatch(r"/api/chats/([0-9a-f]{8})/([a-z]+)", path)
         if m:
             cid, action = m.groups()
