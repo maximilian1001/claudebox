@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("claudebox")
 
-VERSION = "0.3.0"  # a new number on main becomes a release, with the notes from CHANGELOG.md
+VERSION = "0.4.0"  # a new number on main becomes a release, with the notes from CHANGELOG.md
 
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions")
 MODELS = ("fable", "opus", "sonnet", "haiku")  # aliases of Claude Code, always the latest of its kind
@@ -45,6 +45,7 @@ BUSY_RE = re.compile(r"^\s*[\u00b7\u2722\u2733\u2736\u273b\u273d*] \S.*\u2026|es
 CLONE_STEPS = {"Receiving objects": ("receive", 0, 80), "Resolving deltas": ("resolve", 80, 10), "Updating files": ("files", 90, 10), "Filtering content": ("files", 90, 10)}
 CLONE_RE = re.compile(r"(%s):\s+(\d+)%%(?:[^,]*, ([\d.]+ (?:[KMGT]iB|bytes))(?: \| ([\d.]+ (?:[KMGT]iB|bytes)/s))?)?" % "|".join(CLONE_STEPS))
 CLONE_TMP = ".cloning-"  # hidden, so an unfinished clone is never offered as a project
+REMOVE_TMP = ".removing-"  # a removed project, until all its files are gone
 NO_ACCESS_RE = re.compile(r"could not read Username|Authentication failed|Permission denied|not found|returned error: 40[134]", re.I)
 MAX_BODY = 256 * 1024
 HISTORY_BYTES, HISTORY_ITEMS = 8 * 1024 * 1024, 300
@@ -490,14 +491,18 @@ class Deck:
                 repo = os.path.join(self.cfg.projects, c["project"])
                 if self.git(repo, "worktree", "remove", c["cwd"]).returncode:
                     kept = c["cwd"]
-            del self.chats[cid]
+            self.forget(cid)
             self.save()
-            self.forget_exit(cid)
-            try:
-                os.remove(os.path.join(self.sessions, cid))
-            except OSError:
-                pass
             return {"kept": kept}
+
+    def forget(self, cid):
+        del self.chats[cid]
+        self.taken.pop(cid, None)
+        self.forget_exit(cid)
+        try:
+            os.remove(os.path.join(self.sessions, cid))
+        except OSError:
+            pass
 
     def key(self, cid, key):
         self.chat(cid)
@@ -551,6 +556,10 @@ class Deck:
         if not PROJECT_RE.fullmatch(name):
             raise UserError("bad_project")
         path = os.path.join(self.cfg.projects, name)
+        if repo and not body.get("again") and not os.path.exists(path):
+            twin = self.project_of(repo)
+            if twin:
+                raise UserError("repo_exists", 409, twin)
         with self.lock:
             if os.path.exists(path) or not self.clones.get(name, {"error": "x"})["error"]:
                 raise UserError("project_exists", 409)
@@ -562,6 +571,170 @@ class Deck:
         if r.returncode:
             raise UserError("git_failed", 409, r.stderr.strip()[-300:])
         return {"name": name, "cloning": False}
+
+    def project_of(self, repo):
+        """The project that already holds this repository, or is just being cloned from it."""
+        with self.lock:
+            known = [(j["name"], j["repo"]) for j in self.clones.values() if not j["error"]]
+        for name in sorted(os.listdir(self.cfg.projects), key=str.lower):
+            path = os.path.join(self.cfg.projects, name)
+            if PROJECT_RE.fullmatch(name) and os.path.exists(os.path.join(path, ".git")):
+                known.append((name, self.git(path, "config", "--get", "remote.origin.url").stdout.strip()))
+        return next((name for name, url in known if url and repo_key(url) == repo_key(repo)), "")
+
+    # --- removing a project
+    def loss(self, path):
+        """What would be gone for good with this folder: work that is in no commit, or in no remote."""
+        res = {"changes": 0, "commits": 0, "stashes": 0, "ignored": [], "unknown": False}
+        if os.path.islink(path):  # only the link goes
+            return res
+        if not os.path.exists(os.path.join(path, ".git")):
+            res["unknown"] = bool(os.listdir(path))
+            return res
+
+        def git(cwd, *args):
+            r = self.git(cwd, *args)
+            if r.returncode:
+                raise OSError(r.stderr.strip()[-300:])
+            return r.stdout
+        try:
+            heads = []
+            for block in git(path, "worktree", "list", "--porcelain").split("\n\n"):
+                info = dict(line.partition(" ")[::2] for line in block.splitlines())
+                tree = info.get("worktree", "")
+                if not tree or "bare" in info or not os.path.isdir(tree):
+                    continue
+                if info.get("HEAD", "").strip("0"):
+                    heads.append(info["HEAD"])
+                for line in git(tree, "status", "--porcelain", "--ignored").splitlines():
+                    if not line.startswith("!!"):
+                        res["changes"] += 1
+                    elif not line[3:].startswith(".claude/"):
+                        res["ignored"].append(line[3:])
+            if heads:
+                res["commits"] = int(git(path, "rev-list", "--count", "--branches", "--tags", *heads, "--not", "--remotes"))
+            res["stashes"] = len(git(path, "stash", "list").splitlines())
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            log.warning("loss %s: %s", path, e)
+            res["unknown"] = True  # cannot tell, so do not call it safe
+        res["ignored"] = sorted(set(res["ignored"]))[:50]
+        return res
+
+    def check_project(self, name):
+        path = self.project_dir(name)
+        with self.lock:
+            chats = [c for c in self.chats.values() if c["project"] == name]
+            live = [c for c in chats if self.is_live(c["id"])]
+            return {"loss": self.loss(path), "chats": sum(c["kind"] != "server" for c in chats), "live": len(live), "server": any(c["kind"] == "server" for c in live),
+                    "busy": any(c["kind"] == "chat" and self.is_busy(c["id"]) for c in live)}
+
+    def remove_project(self, name, seen):
+        """Delete the folder with its working copies and forget its chats. Transcripts stay. "seen" is the loss the user agreed to."""
+        path = self.project_dir(name)
+        with self.lock:
+            if self.loss(path) != seen:
+                raise UserError("project_changed", 409)
+            chats = [c for c in self.chats.values() if c["project"] == name]
+            self.end_sessions(chats)
+            gone = os.path.join(self.cfg.projects, "%s%s-%s" % (REMOVE_TMP, name, secrets.token_hex(4)))
+            os.rename(path, gone)  # out of the list at once, deleting many files takes a while
+            self.committed = {key for key in self.committed if key[0] != path}
+            for c in chats:
+                self.forget(c["id"])
+            self.save()
+        log.info("removed project %s", name)
+        threading.Thread(target=self.wipe, args=(gone,), daemon=True).start()
+        return {}
+
+    def end_sessions(self, chats):
+        """End them and wait for their processes, which may still write a last line."""
+        self.end_servers(chats)
+        names, pids = {"c-" + c["id"] for c in chats}, []
+        for line in self.tmux("list-panes", "-a", "-F", "#{session_name} #{pane_pid}", check=False).splitlines():
+            name, pid = line.split()
+            if name in names:
+                pids.append(pid)
+                try:
+                    with open("/proc/%s/task/%s/children" % (pid, pid)) as f:
+                        pids += f.read().split()
+                except OSError:
+                    pass
+        for name in names:
+            self.tmux("kill-session", "-t", "=" + name, check=False)
+        end = time.monotonic() + SIGN_OFF
+        while any(os.path.exists("/proc/" + pid) for pid in pids) and time.monotonic() < end:
+            time.sleep(0.1)
+
+    def rename_project(self, name, new):
+        """Rename the folder. Claude Code files transcripts by path and Git links working copies by path, so both move along."""
+        path, new = self.project_dir(name), str(new or "").strip()
+        if not PROJECT_RE.fullmatch(new):
+            raise UserError("bad_project")
+        target = os.path.join(self.cfg.projects, new)
+        with self.lock:
+            if os.path.exists(target) or not self.clones.get(new, {"error": "x"})["error"]:
+                raise UserError("project_exists", 409)
+            chats = [c for c in self.chats.values() if c["project"] == name]
+            live = [c for c in chats if self.is_live(c["id"])]
+
+            def moved(p):
+                return target + p[len(path):] if p == path or p.startswith(path + os.sep) else p
+            trees = [line[9:] for line in self.git(path, "worktree", "list", "--porcelain").stdout.splitlines() if line.startswith("worktree ")]
+            self.end_sessions(chats)
+            try:
+                os.rename(path, target)
+            except OSError as e:
+                raise UserError("rename_failed", 409, str(e))
+            else:
+                if len(trees) > 1:
+                    r = self.git(target, "worktree", "repair", *[p for p in map(moved, trees[1:]) if os.path.isdir(p)])
+                    if r.returncode:
+                        log.warning("worktree repair %s: %s", new, r.stderr.strip()[-300:])
+                for old in {path, *trees, *(c["cwd"] for c in chats)}:
+                    if moved(old) != old:
+                        self.move_transcripts(old, moved(old))
+                self.committed = {key for key in self.committed if key[0] != path}
+                for c in chats:
+                    c.update(project=new, cwd=moved(c["cwd"]))
+                    if c["kind"] == "server":
+                        c["name"] = new
+                self.save()
+            finally:
+                for c in live:
+                    try:
+                        self.launch(c)
+                    except (UserError, OSError, subprocess.SubprocessError) as e:
+                        log.warning("could not reopen %s: %s", c["id"], getattr(e, "detail", "") or e)
+        return {"name": new}
+
+    def move_transcripts(self, old, new):
+        base = os.path.join(self.cfg.claude_config, "projects")
+        source, target = (os.path.join(base, re.sub(r"[^A-Za-z0-9]", "-", p)) for p in (old, new))
+        try:
+            if not os.path.isdir(source) or source == target:
+                return
+            if not os.path.exists(target):
+                return os.rename(source, target)
+            for entry in os.listdir(source):  # an earlier project had this name: put them together, overwrite nothing
+                if not os.path.exists(os.path.join(target, entry)):
+                    os.rename(os.path.join(source, entry), os.path.join(target, entry))
+        except OSError as e:
+            log.warning("transcripts of %s: %s", old, e)
+
+    def wipe(self, path):
+        try:
+            if os.path.islink(path):
+                os.unlink(path)
+            else:
+                shutil.rmtree(path)
+        except OSError as e:
+            log.warning("could not delete %s, next try at the next start: %s", path, e)
+
+    def restore_removals(self):
+        for entry in os.listdir(self.cfg.projects):
+            m = re.fullmatch(re.escape(REMOVE_TMP) + "(.+)-[0-9a-f]{8}", entry)
+            if m and PROJECT_RE.fullmatch(m.group(1)):
+                threading.Thread(target=self.wipe, args=(os.path.join(self.cfg.projects, entry),), daemon=True).start()
 
     # --- clones: in the background, into a hidden folder that gets its real name when it is complete
     def start_clone(self, name, repo):
@@ -652,6 +825,7 @@ class Deck:
 
     def restore(self):
         """After a container restart: reopen everything that was running."""
+        self.restore_removals()
         self.restore_clones()
         panes = self.panes()
         for c in list(self.chats.values()):
@@ -687,6 +861,13 @@ class Deck:
                         self.save()
             except Exception:
                 log.exception("watch")
+
+
+def repo_key(url):
+    """The same for all ways to write the address of one repository."""
+    url = re.sub(r"^[a-z+]+://", "", url.strip(), flags=re.I)
+    url = re.sub(r"^[^/@]*@", "", url)
+    return re.sub(r"(\.git)?/*$", "", re.sub(r"^([^/:]+):(\d+/)?/*", r"\1/", url)).lower()
 
 
 def clean_title(title):
@@ -842,6 +1023,12 @@ class Handler(BaseHTTPRequestHandler):
             return d.create(body)
         if path == "/api/projects":
             return d.add_project(body)
+        m = re.fullmatch(r"/api/projects/([^/]+)/(check|remove|rename)", path)
+        if m:
+            name, action = m.groups()
+            if action == "rename":
+                return d.rename_project(name, body.get("name"))
+            return d.check_project(name) if action == "check" else d.remove_project(name, body.get("seen"))
         m = re.fullmatch(r"/api/clones/([^/]+)/(retry|cancel)", path)
         if m:
             return d.clone_action(*m.groups())

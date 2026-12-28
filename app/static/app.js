@@ -6,15 +6,17 @@ const TEXT = {
     project: 'Project', name: 'Name', optional: 'Optional', mode: 'Permissions', model: 'Model', effort: 'Effort', byClaude: 'Set by Claude Code', f_low: 'Low', f_medium: 'Medium', f_high: 'High', f_xhigh: 'Very high', f_max: 'Maximum', remote: 'Remote Control', remoteHint: 'Shows the chat in the Claude app and on claude.ai/code',
     worktree: 'Own working copy', worktreeHint: 'Git worktree with its own branch, so parallel chats do not collide', cancel: 'Cancel', dismiss: 'Dismiss', start: 'Start',
     repo: 'Repository', repoPh: 'owner/repo or URL, empty for a new project', folder: 'Folder name', folderPh: 'Taken from the repository', add: 'Add',
-    running: 'Running', waiting: 'Confirm now', starting: 'Connecting …', stopped: 'Paused', off: 'Ended', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app',
+    running: 'Running', waiting: 'Confirm now', starting: 'Connecting …', stopped: 'Paused', off: 'Ended', failed: 'Ended with an error', noProject: 'No project (projects folder)', fromApp: 'Start from app', serverShell: 'Show terminal of the app connection', dense: 'Compact view', roomy: 'Large view',
     server: 'Accepts new chats from the Claude app', shell: 'Terminal', restart: 'Restart', restartQ: 'Restart this chat? The history stays, a running step is cancelled.',
     resume: 'Resume', open: 'Start', pause: 'Pause', stop: 'End', busyQ: 'Claude is working right now. Pause anyway? The running step is cancelled.', remove: 'Remove from list', removeQ: 'Remove this chat from the list? The branch and the Claude history stay.', rename: 'Rename',
     remoteOn: 'Turn on Remote Control', remoteOff: 'Turn off Remote Control', remoteOffQ: 'Turning it off restarts the chat. The history stays, a running step is cancelled.',
-    remoteSent: 'Sent /remote-control to the chat', kept: 'Working copy has changes and was kept: ', c_connect: 'Connecting …', c_receive: 'Downloading', c_resolve: 'Unpacking', c_files: 'Writing files', cloneFailed: 'Cloning failed', notReady: 'still cloning', ready: 'Ready for chats: ', created: ' was created', retry: 'Try again', noClaude: 'Claude Code is not installed. Check the container log.', offline: 'No connection to the server',
+    remoteSent: 'Sent /remote-control to the chat', kept: 'Working copy has changes and was kept: ', c_connect: 'Connecting …', c_receive: 'Downloading', c_resolve: 'Unpacking', c_files: 'Writing files', cloneFailed: 'Cloning failed', notReady: 'still cloning', ready: 'Ready for chats: ', created: ' was created', retry: 'Try again', againQ: n => `This repository is already here as “${n}”. Clone it a second time?`, removeProject: 'Remove project', removed: ' was removed', renamed: 'New name: ', q_live: 'Open chats restart. Their history stays.', typeName: n => `Type ${n} to remove it anyway:`,
+    r_folder: n => `Remove “${n}”? The folder with its working copies is deleted for good. The repository on GitHub or elsewhere stays.`, r_chats: n => n === 1 ? '1 chat ends and leaves the list.' : `${n} chats end and leave the list.`, r_busy: 'Claude is working in it right now.', r_server: 'Chats started from the Claude app end, too.',
+    r_lost: 'Not saved anywhere else:', r_changes: n => n === 1 ? '1 uncommitted file' : `${n} uncommitted files`, r_commits: n => n === 1 ? '1 commit that was never pushed' : `${n} commits that were never pushed`, r_stashes: n => n === 1 ? '1 stash' : `${n} stashes`, r_unknown: 'Files that Git does not know, or could not check', r_ignored: 'Files ignored by Git are deleted as well: ', r_safe: 'All commits are pushed, nothing is uncommitted.', noClaude: 'Claude Code is not installed. Check the container log.', offline: 'No connection to the server',
     copy: 'Copy', copyTitle: 'Links and text', copyAll: 'Copy all text', copied: 'Copied', copyFailed: 'Blocked, select by hand', close: 'Close',
     lost: 'Connection lost', lostHint: 'Reconnecting automatically …', lostStuck: 'Several attempts failed.', reconnect: 'Reconnect', ended: 'Ended', pausedHint: 'You can read the history. Tap or scroll it to move this message aside.', emptyHint: 'There is no history yet.', older: 'Older messages are not shown.', newer: 'What is new',
     m_default: 'Ask before changes', m_acceptEdits: 'Edit files freely, ask for commands', m_plan: 'Plan only', m_auto: 'Auto', m_bypassPermissions: 'Never ask',
-    e_bad_password: 'Wrong password', e_no_project: 'Project not found', e_bad_project: 'Invalid project name', e_bad_repo: 'Invalid repository', e_project_exists: 'A project with this name already exists',
+    e_bad_password: 'Wrong password', e_no_project: 'Project not found', e_bad_project: 'Invalid project name', e_bad_repo: 'Invalid repository', e_project_exists: 'A project with this name already exists', e_rename_failed: 'Could not rename the folder', e_project_changed: 'The project has just changed. Please check again',
     e_git_failed: 'Git failed', e_no_access: 'Repository not found or no access. For a private one, sign in first: open a terminal and run gh auth login', e_worktree_failed: 'Could not create the working copy', e_no_commit: 'A new project needs a first commit before it can have working copies', e_not_git: 'Project is not a Git repository', e_dir_missing: 'Folder no longer exists', e_timeout: 'Took too long', e_: 'That did not work' },
   de: { newChat: 'Neuer Chat', empty: 'Noch keine Chats. Starte oben einen.', projects: 'Projekte', addProject: 'Projekt hinzufügen', logout: 'Abmelden',
     projectsHint: 'Mit eingeschaltetem Schalter startest du neue Chats für ein Projekt auch direkt in der Claude-App.',
@@ -22,15 +24,17 @@ const TEXT = {
     project: 'Projekt', name: 'Name', optional: 'Optional', mode: 'Rechte', model: 'Modell', effort: 'Aufwand', byClaude: 'Vorgabe von Claude Code', f_low: 'Niedrig', f_medium: 'Mittel', f_high: 'Hoch', f_xhigh: 'Sehr hoch', f_max: 'Maximal', remote: 'Remote Control', remoteHint: 'Zeigt den Chat in der Claude-App und auf claude.ai/code',
     worktree: 'Eigene Arbeitskopie', worktreeHint: 'Git-Worktree mit eigenem Branch, damit sich parallele Chats nicht stören', cancel: 'Abbrechen', dismiss: 'Verwerfen', start: 'Starten',
     repo: 'Repository', repoPh: 'owner/repo oder URL, leer für ein neues Projekt', folder: 'Ordnername', folderPh: 'Wird vom Repository übernommen', add: 'Hinzufügen',
-    running: 'Läuft', waiting: 'Noch bestätigen', starting: 'Verbindet …', stopped: 'Pausiert', off: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar',
+    running: 'Läuft', waiting: 'Noch bestätigen', starting: 'Verbindet …', stopped: 'Pausiert', off: 'Beendet', failed: 'Mit Fehler beendet', noProject: 'Ohne Projekt (Projektordner)', fromApp: 'Aus der App startbar', serverShell: 'Terminal der App-Verbindung zeigen', dense: 'Kompakte Ansicht', roomy: 'Große Ansicht',
     server: 'Nimmt neue Chats aus der Claude-App an', shell: 'Terminal', restart: 'Neu starten', restartQ: 'Chat neu starten? Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
     resume: 'Fortsetzen', open: 'Starten', pause: 'Pausieren', stop: 'Beenden', busyQ: 'Claude arbeitet gerade. Trotzdem pausieren? Der laufende Schritt wird abgebrochen.', remove: 'Aus der Liste entfernen', removeQ: 'Chat aus der Liste entfernen? Branch und Claude-Verlauf bleiben erhalten.', rename: 'Umbenennen',
     remoteOn: 'Remote Control einschalten', remoteOff: 'Remote Control ausschalten', remoteOffQ: 'Beim Ausschalten startet der Chat neu. Der Verlauf bleibt, ein laufender Schritt wird abgebrochen.',
-    remoteSent: '/remote-control an den Chat gesendet', kept: 'Arbeitskopie enthält Änderungen und bleibt liegen: ', c_connect: 'Verbindet …', c_receive: 'Laden', c_resolve: 'Entpacken', c_files: 'Dateien schreiben', cloneFailed: 'Klonen fehlgeschlagen', notReady: 'wird noch geklont', ready: 'Bereit für Chats: ', created: ' wurde angelegt', retry: 'Erneut versuchen', noClaude: 'Claude Code ist nicht installiert. Sieh ins Container-Log.', offline: 'Keine Verbindung zum Server',
+    remoteSent: '/remote-control an den Chat gesendet', kept: 'Arbeitskopie enthält Änderungen und bleibt liegen: ', c_connect: 'Verbindet …', c_receive: 'Laden', c_resolve: 'Entpacken', c_files: 'Dateien schreiben', cloneFailed: 'Klonen fehlgeschlagen', notReady: 'wird noch geklont', ready: 'Bereit für Chats: ', created: ' wurde angelegt', retry: 'Erneut versuchen', againQ: n => `Dieses Repository gibt es hier schon als „${n}“. Trotzdem ein zweites Mal klonen?`, removeProject: 'Projekt entfernen', removed: ' wurde entfernt', renamed: 'Neuer Name: ', q_live: 'Offene Chats starten dabei neu. Ihr Verlauf bleibt.', typeName: n => `Zum Entfernen trotzdem ${n} eintippen:`,
+    r_folder: n => `„${n}“ entfernen? Der Ordner mit seinen Arbeitskopien wird endgültig gelöscht. Das Repository auf GitHub oder anderswo bleibt.`, r_chats: n => n === 1 ? '1 Chat wird beendet und aus der Liste entfernt.' : `${n} Chats werden beendet und aus der Liste entfernt.`, r_busy: 'Claude arbeitet dort gerade.', r_server: 'Auch Chats aus der Claude-App enden.',
+    r_lost: 'Nirgendwo sonst gesichert:', r_changes: n => n === 1 ? '1 Datei ohne Commit' : `${n} Dateien ohne Commit`, r_commits: n => n === 1 ? '1 Commit, der nie gepusht wurde' : `${n} Commits, die nie gepusht wurden`, r_stashes: n => n === 1 ? '1 Stash' : `${n} Stashes`, r_unknown: 'Dateien, die Git nicht kennt oder nicht prüfen konnte', r_ignored: 'Von Git ignorierte Dateien werden mit gelöscht: ', r_safe: 'Alle Commits sind gepusht, nichts ist offen.', noClaude: 'Claude Code ist nicht installiert. Sieh ins Container-Log.', offline: 'Keine Verbindung zum Server',
     copy: 'Kopieren', copyTitle: 'Links und Text', copyAll: 'Ganzen Text kopieren', copied: 'Kopiert', copyFailed: 'Gesperrt, von Hand markieren', close: 'Schließen',
     lost: 'Verbindung unterbrochen', lostHint: 'Wird automatisch wiederhergestellt …', lostStuck: 'Mehrere Versuche haben nicht geklappt.', reconnect: 'Neu verbinden', ended: 'Beendet', pausedHint: 'Du kannst den Verlauf lesen. Tippe ihn an oder scrolle, dann rückt diese Meldung zur Seite.', emptyHint: 'Es gibt noch keinen Verlauf.', older: 'Ältere Nachrichten werden nicht angezeigt.', newer: 'Was ist neu',
     m_default: 'Vor Änderungen fragen', m_acceptEdits: 'Dateien frei, Befehle fragen', m_plan: 'Nur planen', m_auto: 'Auto', m_bypassPermissions: 'Nie fragen',
-    e_bad_password: 'Falsches Passwort', e_no_project: 'Projekt nicht gefunden', e_bad_project: 'Ungültiger Projektname', e_bad_repo: 'Ungültiges Repository', e_project_exists: 'Ein Projekt mit diesem Namen gibt es schon',
+    e_bad_password: 'Falsches Passwort', e_no_project: 'Projekt nicht gefunden', e_bad_project: 'Ungültiger Projektname', e_bad_repo: 'Ungültiges Repository', e_project_exists: 'Ein Projekt mit diesem Namen gibt es schon', e_rename_failed: 'Der Ordner ließ sich nicht umbenennen', e_project_changed: 'Das Projekt hat sich gerade geändert. Bitte noch einmal prüfen',
     e_git_failed: 'Git-Fehler', e_no_access: 'Repository nicht gefunden oder kein Zugriff. Bei einem privaten zuerst anmelden: Terminal öffnen und gh auth login ausführen', e_worktree_failed: 'Arbeitskopie ließ sich nicht anlegen', e_no_commit: 'Ein neues Projekt braucht erst einen Commit, bevor es Arbeitskopien haben kann', e_not_git: 'Projekt ist kein Git-Repository', e_dir_missing: 'Ordner gibt es nicht mehr', e_timeout: 'Hat zu lange gedauert', e_: 'Das hat nicht geklappt' }
 };
 const lang = navigator.language.startsWith('de') ? 'de' : 'en';
@@ -50,6 +54,13 @@ function icon(name, cls = '') {
   svg.setAttribute('class', ('i ' + cls).trim()); svg.setAttribute('aria-hidden', 'true'); use.setAttribute('href', '#i-' + name); svg.append(use);
   return svg;
 }
+// remembered per browser: compact on the PC, large on the phone
+function setDense(on) {
+  document.body.classList.toggle('dense', on);
+  $('density').title = $('density').ariaLabel = t(on ? 'roomy' : 'dense'); $('density').replaceChildren(icon(on ? 'roomy' : 'dense'));
+}
+setDense(localStorage.getItem('dense') === '1');
+$('density').onclick = () => { const on = !document.body.classList.contains('dense'); localStorage.setItem('dense', on ? '1' : ''); setDense(on); };
 // the shape tells the state, not only the color; the text next to it says it too
 const nameOf = c => c.name || t('newChat');
 const stateOf = c => t(c.status === 'stopped' && c.kind !== 'chat' ? 'off' : c.status);
@@ -67,7 +78,7 @@ async function api(path, body) {
   if (r.status === 401 && path !== 'login') { show('login'); throw new Error(''); }
   // an expired sign-in at an upstream proxy answers with its HTML page
   if (!data) { if (r.redirected || r.ok) location.reload(); throw new Error(t('offline')); }
-  if (!r.ok) throw new Error((TEXT[lang]['e_' + data.error] || t('e_')) + (data.detail ? ': ' + data.detail : ''));
+  if (!r.ok) throw Object.assign(new Error((TEXT[lang]['e_' + data.error] || t('e_')) + (data.detail ? ': ' + data.detail : '')), { code: data.error, detail: data.detail });
   return data;
 }
 const act = fn => async (...a) => { try { await fn(...a); } catch (e) { if (e.message) toast(e.message); } };
@@ -116,13 +127,13 @@ function render() {
   $('empty').hidden = chats.length > 0;
   $('chats').replaceChildren(...chats.map(c => {
     const off = c.status === 'stopped', label = off || c.status === 'failed' ? (c.kind === 'chat' ? 'resume' : 'open') : c.kind === 'chat' ? 'pause' : 'stop';
-    const open = el('button', { className: 'open', onclick: () => { location.hash = c.id; } }, statusIcon(c.status), el('span', {}, el('b', { textContent: nameOf(c) }),
-      el('small', {}, el('span', { className: 's-' + c.status, textContent: stateOf(c) }), c.project ? ' · ' + c.project : '')));
+    const open = el('button', { className: 'open', title: [nameOf(c), stateOf(c), c.project].filter(Boolean).join('\n'), onclick: () => { location.hash = c.id; } }, statusIcon(c.status), el('span', {}, el('b', { textContent: nameOf(c) }),
+      el('small', {}, el('span', { className: 's-' + c.status, textContent: stateOf(c) }), c.project ? el('span', { className: 'in' }, el('i', { textContent: ' · ' }), c.project) : '')));
     const toggle = el('button', { className: 'quiet icon', title: t(label), ariaLabel: t(label) + ': ' + nameOf(c), onclick: act(async () => {
       if (label === 'pause' || label === 'stop') { if (!await pause(c)) return; } else await api(`chats/${c.id}/restart`, {});
       await refresh(); if (c.id === current && c.status === 'failed') reloadFrame();
     }) }, icon(label === 'pause' ? 'pause' : label === 'stop' ? 'end' : 'play'));
-    return el('li', { className: c.id === current ? 'current' : '' }, open, toggle, el('button', { className: 'quiet icon', title: t('actions'), ariaLabel: t('actions') + ': ' + nameOf(c), onclick: () => menu(c.id) }, icon('more')));
+    return el('li', { className: c.id === current ? 'current' : '' }, open, el('span', { className: 'acts' }, toggle, el('button', { className: 'quiet icon', title: t('actions'), ariaLabel: t('actions') + ': ' + nameOf(c), onclick: () => menu(c.id) }, icon('more'))));
   }));
   $('projects').replaceChildren(...state.projects.map(p => {
     const srv = state.chats.find(c => c.kind === 'server' && c.project === p.name), on = ['running', 'waiting', 'starting'].includes(srv?.status);
@@ -133,11 +144,12 @@ function render() {
       } finally { last = ''; await refresh(); }
     }) });
     const failed = srv?.status === 'failed';
-    const li = el('li', {}, el('label', { className: 'switch' }, el('span', {}, el('b', { textContent: p.name }),
+    const li = el('li', {}, el('label', { className: 'switch', title: t('fromApp') }, el('span', {}, el('b', { textContent: p.name }),
       el('small', { className: failed ? 's-failed' : '', textContent: t(failed || srv?.status === 'starting' ? srv.status : 'fromApp') })), box));
     if (failed) li.prepend(statusIcon('failed'));
     const waiting = srv?.status === 'waiting';
-    if (srv && srv.status !== 'stopped') li.append(el('button', { className: 'quiet ' + (waiting ? 'confirm' : 'icon'), ariaLabel: t(waiting ? 'waiting' : 'shell') + ': ' + p.name, onclick: () => { location.hash = srv.id; } }, ...(waiting ? [t('waiting')] : []), icon('next')));
+    li.append(el('button', { className: 'quiet icon more', title: t('actions'), ariaLabel: t('actions') + ': ' + p.name, onclick: () => projectMenu(p.name) }, icon('more')));
+    if (waiting) li.append(el('button', { className: 'quiet confirm', ariaLabel: t('waiting') + ': ' + p.name, onclick: () => { location.hash = srv.id; } }, t('waiting'), icon('next')));
     return li;
   }));
   if ($('newDialog').open) fillProjects($('nProject').value);
@@ -274,6 +286,35 @@ const menu = act(async id => {
   if (v !== '') { await fns[+v](); await refresh(); }
 });
 
+const projectMenu = act(async name => {
+  $('menuTitle').textContent = name; $('menuInfo').textContent = '';
+  const srv = state.chats.find(c => c.kind === 'server' && c.project === name && c.status !== 'stopped');
+  $('menuItems').replaceChildren(...(srv ? [el('button', { value: 'open', textContent: t('serverShell') })] : []), el('button', { value: 'rename', textContent: t('rename') }), el('button', { value: 'remove', className: 'danger', textContent: t('removeProject') }));
+  const what = await dialog('menuDialog');
+  if (what === '') return;
+  if (what === 'open') { location.hash = srv.id; return; }
+  const url = `projects/${encodeURIComponent(name)}/`, { loss, chats, live, server, busy } = await api(url + 'check', {});
+  const open = state.chats.some(c => c.id === current && c.project === name);
+  if (what === 'rename') {
+    const n = (await ask([t('rename'), live && t('q_live'), busy && t('r_busy'), server && t('r_server')].filter(Boolean).join('\n'), name))?.trim();
+    if (!n || n === name) return;
+    const r = await api(url + 'rename', { name: n });
+    if (localStorage.getItem('project') === name) localStorage.setItem('project', r.name);
+    await refresh(); if (open && !paused) reloadFrame();
+    return toast(t('renamed') + r.name);
+  }
+  const lost = [...['changes', 'commits', 'stashes'].filter(k => loss[k]).map(k => t('r_' + k)(loss[k])), loss.unknown && t('r_unknown')].filter(Boolean);
+  const text = [t('r_folder')(name), [chats && t('r_chats')(chats), busy && t('r_busy'), server && t('r_server')].filter(Boolean).join(' '),
+    lost.length ? t('r_lost') + lost.map(x => '\n• ' + x).join('') : t('r_safe'),
+    loss.ignored.length && t('r_ignored') + loss.ignored.slice(0, 4).join(', ') + (loss.ignored.length > 4 ? ' …' : ''), lost.length && t('typeName')(name)].filter(Boolean).join('\n\n');
+  const answer = await ask(text, lost.length ? '' : undefined);
+  if (answer !== true && answer?.trim() !== name) return;
+  await api(url + 'remove', { seen: loss });
+  if (open) location.hash = '';
+  if (localStorage.getItem('project') === name) localStorage.removeItem('project');
+  await refresh(); toast(name + t('removed'));
+});
+
 function syncWorktree() {
   const p = state.projects.find(x => x.name === $('nProject').value);
   $('nWorktreeRow').hidden = !p?.git;
@@ -305,7 +346,13 @@ $('nProject').onchange = syncWorktree;
 $('addProject').onclick = act(async () => {
   $('pRepo').value = $('pName').value = '';
   if (await dialog('projectDialog') !== 'ok') return;
-  const r = await api('projects', { repo: $('pRepo').value, name: $('pName').value });
+  const body = { repo: $('pRepo').value, name: $('pName').value };
+  let r;
+  try { r = await api('projects', body); } catch (e) {
+    if (e.code !== 'repo_exists') throw e;
+    if (!await ask(t('againQ')(e.detail))) return;
+    r = await api('projects', { ...body, again: true });
+  }
   if (!r.cloning) { localStorage.setItem('project', r.name); toast(r.name + t('created')); }
   await refresh();
   if (r.cloning) $('clones').scrollIntoView({ block: 'nearest' });

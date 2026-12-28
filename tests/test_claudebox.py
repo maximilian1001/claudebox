@@ -296,6 +296,132 @@ exec %s clone "%s" "${@: -1}"
         self.deck.restore()
         self.wait(lambda: os.listdir(os.path.join(self.tmp.name, "projects")) == ["thing"] and not self.clones())
 
+    def test_same_repository_twice(self):
+        path = self.git_project()
+        subprocess.run(["git", "-C", path, "remote", "add", "origin", "https://user:secret@github.com/Some/Repo.git"], check=True)
+        for repo in ("some/repo", "https://github.com/some/repo", "git@github.com:some/repo.git", "ssh://git@github.com:22/some/repo/"):
+            status, r = self.req("POST", "/api/projects", {"repo": repo, "name": "second"})
+            self.assertEqual((status, r["error"], r["detail"]), (409, "repo_exists", "demo"), repo)
+        self.slow_git()
+        self.assertTrue(self.post("/api/projects", {"repo": "some/repo", "name": "second", "again": True})["cloning"])
+        self.assertEqual(self.req("POST", "/api/projects", {"repo": "other/repo", "name": "third"})[0], 200)
+        self.assertEqual(self.req("POST", "/api/projects", {"repo": "other/repo", "name": "fourth"})[1]["detail"], "third")
+        open(os.path.join(self.tmp.name, "go"), "w").close()
+        self.wait(lambda: not self.clones())
+
+    def pushed_project(self):
+        path, remote = self.git_project(), os.path.join(self.tmp.name, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+        subprocess.run(["git", "-C", path, "remote", "add", "origin", remote], check=True)
+        subprocess.run(["git", "-C", path, "push", "-q", "origin", "main"], check=True)
+        return path
+
+    def test_loss(self):
+        path = self.pushed_project()
+        clean = {"changes": 0, "commits": 0, "stashes": 0, "ignored": [], "unknown": False}
+        loss = lambda: self.post("/api/projects/demo/check")["loss"]  # noqa: E731
+        self.assertEqual(loss(), clean)
+        cid = self.chat(project="demo", worktree=True)
+        self.assertEqual(loss(), clean)
+        tree = self.deck.chats[cid]["cwd"]
+        self.git_commit(tree)  # only on the branch of the working copy
+        self.assertEqual(loss(), {**clean, "commits": 1})
+        with open(os.path.join(tree, "new"), "w") as f:
+            f.write("x")
+        self.assertEqual(loss(), {**clean, "commits": 1, "changes": 1})
+        subprocess.run(["git", "-C", tree, "-c", "user.name=t", "-c", "user.email=t@example.com", "stash", "-q", "-u"], check=True)
+        self.assertEqual((loss()["changes"], loss()["stashes"]), (0, 1))
+        with open(os.path.join(path, ".git", "info", "exclude"), "a") as f:
+            f.write(".env\n")
+        open(os.path.join(path, ".env"), "w").close()
+        self.assertEqual(loss()["ignored"], [".env"])
+        subprocess.run(["git", "-C", tree, "checkout", "-q", "--detach"], check=True)
+        self.git_commit(tree)  # on no branch at all
+        self.assertEqual(loss()["commits"], 2)
+        os.remove(os.path.join(path, ".git", "HEAD"))
+        self.assertTrue(loss()["unknown"])
+        plain = os.path.join(self.tmp.name, "projects", "plain")
+        os.mkdir(plain)
+        self.assertFalse(self.post("/api/projects/plain/check")["loss"]["unknown"])
+        open(os.path.join(plain, "file"), "w").close()
+        self.assertTrue(self.post("/api/projects/plain/check")["loss"]["unknown"])
+
+    def test_remove_project(self):
+        path = self.pushed_project()
+        self.post("/api/projects", {"name": "other"})
+        a, server = self.chat(project="demo", worktree=True), self.chat(project="demo", kind="server")
+        b = self.chat(project="other")
+        check = self.post("/api/projects/demo/check")
+        self.assertEqual((check["chats"], check["server"], check["busy"]), (1, True, False))
+        self.assertEqual(check["live"], 2)
+        open(os.path.join(path, "late"), "w").close()
+        for seen in (check["loss"], None):  # not what was agreed to
+            status, r = self.req("POST", "/api/projects/demo/remove", {"seen": seen})
+            self.assertEqual((status, r["error"]), (409, "project_changed"))
+        self.assertEqual((self.status(a), os.path.isdir(path)), ("running", True))
+        self.post("/api/projects/demo/remove", {"seen": self.post("/api/projects/demo/check")["loss"]})
+        state = self.req("GET", "/api/state")[1]
+        self.assertEqual(([c["id"] for c in state["chats"]], [p["name"] for p in state["projects"]]), ([b], ["other"]))
+        self.assertFalse(self.deck.is_live(a) or self.deck.is_live(server))
+        projects = os.path.join(self.tmp.name, "projects")
+        self.wait(lambda: os.listdir(projects) == ["other"])
+        self.assertEqual(self.post("/api/projects", {"name": "demo"})["name"], "demo")
+        self.assertFalse(next(p for p in self.req("GET", "/api/state")[1]["projects"] if p["name"] == "demo")["git"])
+        for name in ("..", ".hidden", "nope", "%2e%2e"):
+            self.assertIn(self.req("POST", "/api/projects/%s/remove" % name, {})[0], (400, 404))
+
+    def test_rename_project(self):
+        path = self.pushed_project()
+        self.git_project_named("demo-2")
+        a, b, server = self.chat(project="demo", worktree=True), self.chat(project="demo"), self.chat(project="demo", kind="server")
+        other = self.chat(project="demo-2")
+        self.post("/api/chats/%s/stop" % b)
+        base, new = os.path.join(self.tmp.name, ".claude", "projects"), os.path.join(self.tmp.name, "projects", "shop")
+        slug = lambda p: os.path.join(base, "".join(ch if ch.isalnum() else "-" for ch in p))  # noqa: E731
+        tree, sid = self.deck.chats[a]["cwd"], self.deck.session(self.deck.chats[a])[0]
+        for p in (path, tree, path + "-2"):
+            os.makedirs(slug(p), exist_ok=True)
+            open(os.path.join(slug(p), "mark"), "w").close()
+        open(os.path.join(slug(tree), sid + ".jsonl"), "w").close()
+        os.makedirs(slug(new))  # left over from an earlier project
+        for name in ("demo-2", "../x", "", ".x"):
+            self.assertIn(self.req("POST", "/api/projects/demo/rename", {"name": name})[0], (400, 409))
+        n = len(self.calls())
+        self.assertEqual(self.post("/api/projects/demo/rename", {"name": "shop"})["name"], "shop")
+        self.wait(lambda: sum("SIGNED-OFF" not in str(c) for c in self.calls()[n:]) == 2 and "READY" in self.screen(a))
+        moved = self.deck.chats[a]["cwd"]
+        self.assertEqual(moved, tree.replace(path, new))
+        self.assertEqual([self.status(i) for i in (a, b, server, other)], ["running", "stopped", "waiting", "running"])
+        self.assertTrue(any("--resume" in str(c) and sid in str(c) for c in self.calls()[n:]))
+        self.assertEqual(self.deck.chats[other]["project"], "demo-2")
+        for p in (moved, new):
+            self.assertEqual(subprocess.check_output(["git", "-C", p, "status", "--porcelain"]), b"")
+        self.assertNotIn(b"prunable", subprocess.check_output(["git", "-C", new, "worktree", "list", "--porcelain"]))
+        self.assertEqual([os.path.exists(os.path.join(slug(p), "mark")) for p in (new, moved, path + "-2", path, tree)], [True, True, True, False, False])
+        self.assertEqual(self.post("/api/projects/shop/check")["loss"]["unknown"], False)
+        self.chat(project="shop", worktree=True)
+
+    def git_project_named(self, name):
+        self.post("/api/projects", {"name": name})
+        self.git_commit(os.path.join(self.tmp.name, "projects", name))
+
+    def test_remove_link_keeps_target(self):
+        target = os.path.join(self.tmp.name, "elsewhere")
+        os.mkdir(target)
+        open(os.path.join(target, "file"), "w").close()
+        projects = os.path.join(self.tmp.name, "projects")
+        os.symlink(target, os.path.join(projects, "link"))
+        self.post("/api/projects/link/remove", {"seen": self.post("/api/projects/link/check")["loss"]})
+        self.wait(lambda: os.listdir(projects) == [])
+        self.assertEqual(os.listdir(target), ["file"])
+
+    def test_removal_continues_after_restart(self):
+        projects = os.path.join(self.tmp.name, "projects")
+        for name in (".removing-demo-0123abcd", ".removing-mine", "demo"):
+            os.makedirs(os.path.join(projects, name, "sub"))
+        self.deck.restore()
+        self.wait(lambda: sorted(os.listdir(projects)) == [".removing-mine", "demo"])
+
     def test_model(self):
         a = self.chat()
         self.assertIn("--model opus --effort medium", self.calls()[-1])

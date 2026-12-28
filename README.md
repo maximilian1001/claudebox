@@ -37,12 +37,12 @@ claudebox puts it into a container on a machine that is always on, with a web pa
 </table>
 
 - 📱 **Claude app, too.** With [Remote Control](https://code.claude.com/docs/en/remote-control), chats show up in the Claude app and on claude.ai/code. Flip the switch of a project to start new chats for it right from the app.
-- 📦 **Projects in one step.** Paste a GitHub address and watch the clone progress. The project is ready for chats as soon as it is complete.
+- 📦 **Projects in one step.** Paste a GitHub address and watch the clone progress. The project is ready for chats as soon as it is complete. Rename or remove it later, with a warning before unsaved work gets lost.
 - ⏯️ **Pause and resume.** One click frees the memory of a chat you do not need right now. You can still read its history, and one more click continues it.
 - 🔁 **Survives restarts.** After a restart of the container, chats come back with their history. If the connection drops, the page reconnects by itself.
 - 🐳 **Docker inside.** Sessions can build and run containers in a separate Docker-in-Docker container, without access to the Docker of your host.
 - 👀 **Claude can see its work.** Headless Chromium with Playwright is on board, so it can open the page it just built and take a screenshot.
-- 🖥️ **At home on the desktop.** Two columns on large screens, light and dark, and states you can tell apart without relying on color.
+- 🖥️ **At home on the desktop.** Two columns on large screens, a compact view for long lists, light and dark, and states you can tell apart without relying on color.
 - 🔒 **Yours.** Your server, your files, your sign-in. Use the built-in password or your own single sign-on in front.
 
 <details>

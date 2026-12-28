@@ -27,16 +27,18 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8.5 6v12M15.5 6v12"/></symbol>
   <symbol id="i-end" viewBox="0 0 24 24"><path d="M7 7h10v10H7z" fill="currentColor"/></symbol>
+  <symbol id="i-dense" viewBox="0 0 24 24"><path d="M4 5h16M4 9.7h16M4 14.3h16M4 19h16"/></symbol>
+  <symbol id="i-roomy" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="16" height="6.5" rx="1.5"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
 </svg>
 <main id="home">
-  <header><div class="brand"><img class="mark" src="icon.svg" alt=""><h1 id="title">claudebox</h1></div><button id="logout" class="quiet" data-t="logout" hidden></button></header>
+  <header><div class="brand"><img class="mark" src="icon.svg" alt=""><h1 id="title">claudebox</h1></div><span class="tools"><button id="logout" class="quiet" data-t="logout" hidden></button><button id="density" class="quiet icon"></button></span></header>
   <p id="banner" class="banner" hidden></p>
   <button id="new" class="primary big"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span data-t="newChat"></span></button>
   <section><ul id="chats"></ul><p id="empty" class="muted" data-t="empty" hidden></p></section>
   <section>
     <div class="row"><h2 data-t="projects"></h2><button id="addProject" class="quiet" data-t="addProject"></button></div>
-    <p class="muted" data-t="projectsHint"></p>
+    <p class="muted hint" data-t="projectsHint"></p><p class="muted hint short" data-t="fromApp"></p>
     <ul id="clones"></ul>
     <ul id="projects"></ul>
     <button id="shell" class="big"><svg class="i" aria-hidden="true"><use href="#i-shell"/></svg><span data-t="openShell"></span></button>

@@ -2,6 +2,17 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new middle number may also change existing behavior.
 
+## 0.4.0 - 2026-12-28
+
+### Added
+- Compact view: one line per chat and project and a narrower list, so that much more fits on the screen. The button at the top of the list switches it, each browser remembers its own choice.
+- Projects can be renamed. The history of their chats and the working copies move along, open chats restart.
+- Projects can be removed. Before that, claudebox shows what would be lost: uncommitted files, commits that were never pushed, stashes. If there is any, the name of the project has to be typed.
+- Adding a repository that is already here asks first, instead of silently making a second copy.
+
+### Changed
+- Every project has a menu. It also opens the terminal of the connection to the Claude app, which had an arrow of its own in the list.
+
 ## 0.3.0 - 2026-12-24
 
 ### Added
